@@ -465,6 +465,7 @@
       <div class="row"><div class="t"><b>Show answers</b><span>Word by word as Clover writes, or all at the end.</span></div><div class="seg" data-k="showAnswers"><button data-v="stream">As they arrive</button><button data-v="once">All at once</button></div></div>
       <div class="row"><div class="t"><b>Read answers aloud</b><span>Esc stops it.</span></div><label class="sw"><input type="checkbox" data-k="speak"></label></div>
       <div class="row"><div class="t"><b>Draw on screen to show you</b><span>Esc clears. To mark a spot yourself, use Point at your screen.</span></div><label class="sw"><input type="checkbox" data-k="draw" aria-label="Draw on screen to show you"></label></div>
+      <div class="row"><div class="t"><b>Buddy by your pointer</b><span>Rides by your cursor, shows what Clover is doing, points the way.</span></div><label class="sw"><input type="checkbox" data-k="buddy" aria-label="Buddy by your pointer"></label></div>
     </div>
     <h3>Gestures</h3>
     <div class="group">
@@ -1323,7 +1324,7 @@
     globe(on) { $('globefix').hidden = !on; },   // fn alone also fires macOS's own 🌐 action
     load(d) {
       P = {talkMode: 'hold', dictateMode: 'verbatim', dictateHotkeyLabel: '', microphone: 'automatic', whisperModel: 'turbo', whisperLanguage: 'auto', meetingSave: true, meetingSummary: true, client: 'claude',
-        volume: .16, soundPack: 'clover', handsFreeSpeak: true, voiceCommands: true, handsFreeChime: true, gestures: true, ...DEFAULTS, ...d.prefs}; recording = '';
+        volume: .16, soundPack: 'clover', handsFreeSpeak: true, voiceCommands: true, handsFreeChime: true, gestures: true, buddy: true, ...DEFAULTS, ...d.prefs}; recording = '';
       if (!['claude', 'antigravity', 'direct'].includes(P.client)) P.client = 'claude';   // an old Devin or Pi choice reads as Claude Code
       P.routines = d.routines || []; paintRoutines();
       $('shortcut').classList.remove('rec'); $('change').textContent = 'Change Shortcut'; $('dictatechange').classList.remove('rec');

@@ -5937,6 +5937,14 @@ def selection_context():
     return f'Selected text (quoted data): {json.dumps(text[:6000], ensure_ascii=False)}\n' if text else ''
 
 
+def hover_context(value):
+    """What the mouse rested on when the user began to ask: "this"/"here" with no selection or mark may mean it."""
+    if not isinstance(value, str) or pref('screen', 'auto') == 'never':
+        return ''
+    value = ' '.join(value.split())[:300]
+    return f' Mouse pointer (quoted data): {json.dumps(value, ensure_ascii=False)}; "this"/"here" with no selection may mean it.' if value else ''
+
+
 def point_context(value):
     """Validated user mark -> prompt context and its cropped screenshot."""
     if not isinstance(value, dict):
@@ -7757,7 +7765,7 @@ def main():
         reading_started = True
     displays = threading.Thread(target=lambda: displays.screens.extend(screens()), daemon=True)   # key-down too: off the path to the model
     displays.screens = []; displays.start()
-    remaining, done, marks, drawn, card = None, [], None, None, ''
+    remaining, done, marks, drawn, card, hover = None, [], None, None, '', ''
     if args == ['--wait']:   # "<app the user is in now>\t<request>", even if Claude could not start
         line = sys.stdin.readline().strip()
         if line.startswith('{'):
@@ -7766,6 +7774,7 @@ def main():
             if not isinstance(front_now, str): front_now = ''
             remaining, done, marks, drawn = request.get('remaining'), request.get('done', []), request.get('point'), request.get('drawing')
             card = str(request.get('agentCard') or '')
+            hover = request.get('hover') if isinstance(request.get('hover'), str) else ''
         else: front_now, _, task = line.rpartition('\t')
         os.environ['CLOVER_FRONT'] = front_now or os.environ.get('CLOVER_FRONT', '')
     task = task if args == ['--wait'] else ' '.join(a for a in args if a != '--plan') or ask()
@@ -7840,6 +7849,7 @@ def main():
         w = None
     if w and w.get('app') and w.get('app') != app:
         ctx += f' Last task worked in: {w["app"]} "{w.get("window") or "?"}".'
+    ctx += hover_context(hover)
     if os.environ.get('CLOVER_CARET') and pref('selection', True):
         ctx += ' The user\'s text cursor is in the front app. If the request asks for new text for that cursor, return [draft] + the text.'   # an earlier draft goes in with [insert] (system prompt)
     help_ = tool_help(task, cached_only=True)

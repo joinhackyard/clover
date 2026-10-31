@@ -188,7 +188,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["CLOVER_DIR"] ?? NSString(string: "~/.config/clover").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": false, "wakeWordName": "Clover", "soundPack": "clover", "handsFreeSpeak": true, "voiceCommands": true, "handsFreeChime": true, "gestures": true, "provider": "anthropic", "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": true, "wakeWordName": "Clover", "soundPack": "clover", "handsFreeSpeak": true, "voiceCommands": true, "handsFreeChime": true, "gestures": true, "buddy": true, "provider": "anthropic", "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
             ["name": "Persuasive", "text": "Speak to feelings first: why it matters to them and what it means for them, a vivid picture or short story, then the fact that backs it."],
@@ -1761,6 +1761,190 @@ final class ScreenDrawing {
     }
 }
 
+// MARK: Buddy
+// A little clover that rides beside the pointer. It shows what Clover is doing (listening, thinking, talking) and, while a
+// guide is up, flies over to the spot the step points at. Motion is Apple's spring: one per axis, critically damped while
+// it follows (no overshoot on something that moves all day), a little bounce only when it is thrown across the screen.
+struct Spring {
+    var value: CGFloat, velocity: CGFloat = 0
+    // response: seconds to reach the target (not a duration); damping 1 = no overshoot, below 1 = bounce.
+    mutating func step(to target: CGFloat, dt: CGFloat, response: CGFloat, damping: CGFloat) {
+        let k = pow(2 * .pi / response, 2), c = 4 * .pi * damping / response, h = dt / 4
+        for _ in 0..<4 {   // semi-implicit Euler in quarter steps: one step a frame damps the bounce away
+            velocity += (-k * (value - target) - c * velocity) * h
+            value += velocity * h
+        }
+    }
+    func settled(at target: CGFloat) -> Bool { abs(value - target) < 0.25 && abs(velocity) < 2 }
+}
+enum BuddyMood: Equatable { case idle, listening, thinking, speaking, guiding }
+enum BuddyPlace {
+    static let size: CGFloat = 34
+    static let offset = CGPoint(x: 16, y: -18)   // below and right of the arrow's tip, so it never covers what you point at
+    // Where the buddy's centre rests for a pointer at `mouse` (AppKit points); it flips sides near a screen edge.
+    static func follow(_ mouse: CGPoint, in screen: CGRect) -> CGPoint {
+        let half = size / 2 + 4
+        var x = mouse.x + offset.x + size / 2, y = mouse.y + offset.y - size / 2
+        if x + half > screen.maxX { x = mouse.x - offset.x - size / 2 }
+        if y - half < screen.minY { y = mouse.y - offset.y + size / 2 }
+        return CGPoint(x: min(max(x, screen.minX + half), screen.maxX - half), y: min(max(y, screen.minY + half), screen.maxY - half))
+    }
+    // Beside a guide's target (Quartz rect, top-left origin): just off its lower-right corner, like a finger resting by a button.
+    static func beside(_ target: CGRect, top: CGFloat) -> CGPoint {
+        CGPoint(x: target.maxX + size / 2 + 2, y: top - target.maxY - size / 2 - 2)
+    }
+}
+final class BuddyView: NSView {
+    var mood = BuddyMood.idle, blink: CGFloat = 0, spin: CGFloat = 0, talk: CGFloat = 0, look = CGPoint.zero, breathe: CGFloat = 0
+    override var isFlipped: Bool { false }
+    // One heart-shaped leaf, its point at the origin and its lobes out along +x.
+    static func leaf(_ l: CGFloat, _ w: CGFloat) -> NSBezierPath {
+        let p = NSBezierPath(), P = { (x: CGFloat, y: CGFloat) in CGPoint(x: x * l, y: y * w) }
+        p.move(to: .zero)
+        p.curve(to: P(0.6, 1), controlPoint1: P(0.14, 0.62), controlPoint2: P(0.32, 1))
+        p.curve(to: P(1, 0.42), controlPoint1: P(0.86, 1), controlPoint2: P(1, 0.78))
+        p.curve(to: P(0.8, 0), controlPoint1: P(1, 0.16), controlPoint2: P(0.88, 0.04))
+        p.curve(to: P(1, -0.42), controlPoint1: P(0.88, -0.04), controlPoint2: P(1, -0.16))
+        p.curve(to: P(0.6, -1), controlPoint1: P(1, -0.78), controlPoint2: P(0.86, -1))
+        p.curve(to: .zero, controlPoint1: P(0.32, -1), controlPoint2: P(0.14, -0.62))
+        p.close(); return p
+    }
+    override func draw(_ dirty: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let c = CGPoint(x: bounds.midX, y: bounds.midY), r = bounds.width * 0.2
+        let light = NSColor(calibratedRed: 0.42, green: 0.82, blue: 0.56, alpha: 1), deep = NSColor(calibratedRed: 0.11, green: 0.55, blue: 0.35, alpha: 1)
+        let rim = NSColor(calibratedRed: 0.05, green: 0.36, blue: 0.22, alpha: 1)
+        if mood == .listening {   // a ring that breathes out from it: the mic is open
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5 + 3 * breathe, dy: 1.5 + 3 * breathe)); ring.lineWidth = 1.5
+            deep.withAlphaComponent(0.15 + 0.35 * (1 - breathe)).setStroke(); ring.stroke()
+        }
+        // Four heart leaves and a round middle, painted as one shape: one shadow, one light from above, no seams.
+        var pieces = [NSBezierPath(ovalIn: CGRect(x: c.x - r * 0.9, y: c.y - r * 0.9, width: r * 1.8, height: r * 1.8))]
+        for i in 0..<4 {   // the leaves sit on the diagonals and turn while it thinks
+            let a = spin + CGFloat(i) * .pi / 2 + .pi / 4
+            var turn = AffineTransform(rotationByRadians: a); turn.append(AffineTransform(translationByX: c.x, byY: c.y))
+            let leaf = Self.leaf(r * 1.9, r * 0.82); leaf.transform(using: turn); pieces.append(leaf)
+        }
+        ctx.saveGState()
+        let shadow = NSShadow(); shadow.shadowBlurRadius = 3; shadow.shadowOffset = NSSize(width: 0, height: -1.5)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.3); shadow.set()
+        rim.setStroke(); for p in pieces { p.lineWidth = 2; p.stroke() }   // a crisp rim on any background; the fill covers its inner half and the overlaps
+        ctx.restoreGState()
+        ctx.saveGState(); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        deep.setFill(); for p in pieces { p.fill() }   // one by one: the paths wind both ways, a union would punch holes
+        ctx.setBlendMode(.sourceAtop)
+        NSGradient(starting: light, ending: deep)?.draw(in: bounds.insetBy(dx: 5, dy: 5), angle: -90)
+        ctx.endTransparencyLayer(); ctx.restoreGState()
+        // The face: eyes that blink and look where it is going; ^ ^ and rosy cheeks when it is pleased to help.
+        let ink = NSColor(calibratedRed: 0.06, green: 0.18, blue: 0.11, alpha: 1), eye = r * 0.2, gap = r * 0.42
+        let face = CGPoint(x: c.x + look.x * r * 0.18, y: c.y + look.y * r * 0.18 + r * 0.1), happy = mood == .speaking || mood == .guiding
+        if happy || mood == .listening {
+            NSColor(calibratedRed: 1, green: 0.5, blue: 0.62, alpha: 0.7).setFill()
+            for side in [-1.0, 1.0] as [CGFloat] { NSBezierPath(ovalIn: CGRect(x: face.x + side * gap * 1.55 - r * 0.2, y: face.y - r * 0.42, width: r * 0.4, height: r * 0.24)).fill() }
+        }
+        ink.setFill(); ink.setStroke()
+        for side in [-1.0, 1.0] as [CGFloat] {
+            let e = CGPoint(x: face.x + side * gap, y: face.y)
+            if happy {
+                let p = NSBezierPath(); p.lineWidth = 1.3; p.lineCapStyle = .round; p.lineJoinStyle = .round
+                p.move(to: CGPoint(x: e.x - eye, y: e.y - eye * 0.5)); p.line(to: CGPoint(x: e.x, y: e.y + eye * 0.5)); p.line(to: CGPoint(x: e.x + eye, y: e.y - eye * 0.5)); p.stroke()
+            } else {
+                let h = max(0.5, eye * 2.4 * (1 - blink)) * (mood == .listening ? 1.2 : 1)
+                NSBezierPath(ovalIn: CGRect(x: e.x - eye, y: e.y - h / 2, width: eye * 2, height: h)).fill()
+                if h > eye { NSColor.white.withAlphaComponent(0.9).setFill(); NSBezierPath(ovalIn: CGRect(x: e.x + eye * 0.05, y: e.y + h * 0.12, width: eye * 0.7, height: eye * 0.7)).fill(); ink.setFill() }   // a catch-light
+            }
+        }
+        let m = NSBezierPath(); m.lineWidth = 1.2; m.lineCapStyle = .round
+        let my = face.y - r * 0.38
+        if mood == .speaking {   // a little mouth that opens and closes with the words
+            let w = r * 0.22, open = r * (0.1 + 0.22 * talk)
+            ink.setFill(); NSBezierPath(ovalIn: CGRect(x: face.x - w, y: my - open, width: 2 * w, height: open + r * 0.06)).fill()
+        } else if mood == .thinking {   // a small sideways o while it works
+            NSBezierPath(ovalIn: CGRect(x: face.x + r * 0.05, y: my - r * 0.08, width: r * 0.18, height: r * 0.18)).stroke()
+        } else {   // a soft smile
+            let w = r * 0.2
+            m.move(to: CGPoint(x: face.x - w, y: my)); m.curve(to: CGPoint(x: face.x + w, y: my), controlPoint1: CGPoint(x: face.x - w * 0.5, y: my - w * 0.8), controlPoint2: CGPoint(x: face.x + w * 0.5, y: my - w * 0.8))
+            m.stroke()
+        }
+    }
+}
+final class Buddy: NSObject {
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: BuddyPlace.size + 8, height: BuddyPlace.size + 8), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let view = BuddyView(frame: NSRect(x: 0, y: 0, width: BuddyPlace.size + 8, height: BuddyPlace.size + 8))
+    var x = Spring(value: 0), y = Spring(value: 0), scale = Spring(value: 1)
+    var link: CADisplayLink?, poll: Timer?, last: CFTimeInterval = 0, born = CACurrentMediaTime()
+    var mood: () -> (BuddyMood, CGRect?) = { (.idle, nil) }   // App supplies what Clover is doing and a guide's target (Quartz points)
+    var lastMouse = CGPoint(x: -1, y: -1), movedAt = Date(), nextBlink = Date().addingTimeInterval(3), flying = false
+    var enabled: Bool { Prefs.bool("buddy") && !Prefs.bool("paused") }
+    override init() {
+        super.init()
+        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.ignoresMouseEvents = true   // never takes a click
+        panel.level = .statusBar; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        applySharing(panel); panel.contentView = view
+        link = view.displayLink(target: self, selector: #selector(frame(_:))); link?.add(to: .main, forMode: .common); link?.isPaused = true
+        poll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.check() }   // cheap: wakes the 60 Hz link only when something changed
+        let m = NSEvent.mouseLocation; x.value = m.x; y.value = m.y
+    }
+    static func screen(_ p: CGPoint) -> CGRect { (NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main)?.frame ?? .zero }
+    func goal() -> (CGPoint, BuddyMood) {
+        let (m, target) = mood(), mouse = NSEvent.mouseLocation
+        if let target, let top = NSScreen.screens.first?.frame.maxY {
+            let p = BuddyPlace.beside(target, top: top)
+            return (BuddyPlace.follow(CGPoint(x: p.x - BuddyPlace.offset.x - BuddyPlace.size / 2, y: p.y - BuddyPlace.offset.y + BuddyPlace.size / 2), in: Self.screen(p)), .guiding)
+        }
+        return (BuddyPlace.follow(mouse, in: Self.screen(mouse)), m)
+    }
+    func check() {
+        guard enabled else { if panel.isVisible { panel.orderOut(nil); link?.isPaused = true }; return }
+        if !panel.isVisible { let (g, _) = goal(); x = Spring(value: g.x); y = Spring(value: g.y); place(); panel.alphaValue = 0.9; panel.orderFrontRegardless() }
+        let mouse = NSEvent.mouseLocation
+        if mouse != lastMouse { lastMouse = mouse; movedAt = Date() }
+        let (g, m) = goal()
+        // Resting, it fades back so it never nags; anything happening brings it forward again.
+        let alpha: CGFloat = m != .idle || Date().timeIntervalSince(movedAt) < 4 ? 0.95 : 0.4
+        if abs(panel.alphaValue - alpha) > 0.01 { NSAnimationContext.runAnimationGroup { $0.duration = alpha > panel.alphaValue ? 0.15 : 0.6; panel.animator().alphaValue = alpha } }
+        if link?.isPaused == true, m != .idle || !x.settled(at: g.x) || !y.settled(at: g.y) || Date() >= nextBlink || view.mood != m { last = 0; link?.isPaused = false }
+    }
+    func place() {
+        let s = scale.value, w = (BuddyPlace.size + 8) * s
+        panel.setFrame(NSRect(x: round(x.value - w / 2), y: round(y.value - w / 2), width: w, height: w), display: false)
+        view.frame = NSRect(x: 0, y: 0, width: w, height: w)
+    }
+    @objc func frame(_ l: CADisplayLink) {
+        guard enabled else { link?.isPaused = true; return }
+        let now = CACurrentMediaTime(), dt = last == 0 ? 1.0 / 60 : CGFloat(min(1.0 / 30, max(1.0 / 240, now - last))); last = now
+        let (g, m) = goal(), still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let jump = hypot(g.x - x.value, g.y - y.value) > 160
+        if m != view.mood { flying = m == .guiding || view.mood == .guiding }
+        if still {   // Reduce Motion: it is simply there; a long hop is a quick fade, never a flight across the screen
+            if jump { panel.alphaValue = 0; NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 0.95 } }
+            x = Spring(value: g.x); y = Spring(value: g.y)
+        } else {
+            let response: CGFloat = flying ? 0.45 : 0.3, damping: CGFloat = flying ? 0.8 : 1   // bounce only when it is thrown
+            x.step(to: g.x, dt: dt, response: response, damping: damping); y.step(to: g.y, dt: dt, response: response, damping: damping)
+        }
+        let targetScale: CGFloat = m == .listening ? 1.18 : m == .guiding ? 1.1 : 1
+        if still { scale = Spring(value: targetScale) } else { scale.step(to: targetScale, dt: dt, response: 0.3, damping: 0.75) }
+        // Face: blink now and then, look where it is heading, spin the leaves while thinking, move the mouth while talking.
+        let t = CGFloat(now - born)
+        if Date() >= nextBlink { view.blink = min(1, view.blink + dt / 0.06); if view.blink >= 1 { nextBlink = Date().addingTimeInterval(.random(in: 2.5...6)) } }
+        else { view.blink = max(0, view.blink - dt / 0.08) }
+        let head = CGPoint(x: g.x - x.value, y: g.y - y.value), d = max(1, hypot(head.x, head.y))
+        view.look = d > 8 ? CGPoint(x: head.x / d, y: head.y / d) : m == .thinking ? CGPoint(x: 0.5, y: 0.8) : .zero
+        if m == .thinking && !still { view.spin += dt * 2 * .pi / 3 }
+        else { view.spin = view.spin.truncatingRemainder(dividingBy: .pi / 2) * max(0, 1 - dt * 8); if abs(view.spin) < 0.002 { view.spin = 0 } }   // four leaves look the same every quarter turn
+        view.talk = m == .speaking ? (sin(t * 14) + 1) / 2 : 0
+        view.breathe = m == .listening && !still ? (sin(t * 2 * .pi * 1.1) + 1) / 2 : 0
+        view.mood = m
+        place(); view.needsDisplay = true
+        let resting = x.settled(at: g.x) && y.settled(at: g.y) && scale.settled(at: targetScale) && view.blink == 0 && m == .idle && view.spin == 0
+        if resting { if flying { flying = false }; link?.isPaused = true }
+        else if x.settled(at: g.x) && y.settled(at: g.y) { flying = false }   // landed: following again uses the calm spring
+    }
+}
+// MARK: end Buddy
+
 // The box can take typing (canBecomeKey) without pulling Clover forward (nonactivating): the user's app stays in front.
 final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
 
@@ -2046,14 +2230,19 @@ final class App: NSObject, WKScriptMessageHandler {
     var wakeTask: SFSpeechRecognitionTask?, wakeRequest: SFSpeechAudioBufferRecognitionRequest?
     var wakeID = 0, wakeRetry = Date.distantPast, wakeBegan = Date.distantPast, wakeDevice = ""
     var wakeBackoff = 1.0, wakePermissionID = 0, wakeWhy = "?"
+    var wakeTail = "", wakeFire: DispatchWorkItem?   // words said with the wake word in one breath ("Clover, open Safari")
     static var wakeName: String {   // blank would match everything, so it falls back
         let name = Prefs.str("wakeWordName").trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "Clover" : name
     }
-    static func hasWakeWord(_ text: String, word: String = "Clover") -> Bool {
-        text.range(of: #"(?i)(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: word) + #"(?![\p{L}\p{N}_])"#, options: .regularExpression) != nil
+    static func hasWakeWord(_ text: String, word: String = "Clover") -> Bool { afterWakeWord(text, word: word) != nil }
+    // What follows the wake word ("" when nothing does yet); nil when the word was not said.
+    static func afterWakeWord(_ text: String, word: String = "Clover") -> String? {
+        guard let r = text.range(of: #"(?i)(?<![\p{L}\p{N}_])"# + NSRegularExpression.escapedPattern(for: word) + #"(?![\p{L}\p{N}_])"#, options: .regularExpression) else { return nil }
+        return text[r.upperBound...].trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
     }
     func stopWake() {
+        if let fire = wakeFire { fire.cancel(); wakeFire = nil; wakeTail = "" }   // the shortcut or a meeting beat a pending wake
         wakeID += 1
         let task = wakeTask, request = wakeRequest
         wakeTask = nil; wakeRequest = nil; wakeRecognizer = nil
@@ -2062,6 +2251,10 @@ final class App: NSObject, WKScriptMessageHandler {
     func wakeFailed() {
         if Date().timeIntervalSince(wakeBegan) > 10 { wakeBackoff = 1 }
         stopWake(); wakeRetry = Date().addingTimeInterval(wakeBackoff); wakeBackoff = min(30, wakeBackoff * 2)
+    }
+    func heardWake() {   // after the wake word: listen on, carrying any words already said with it
+        wakeFire = nil; wakeBackoff = 1
+        stopWake(); handsFree = true; wakeHeard = true; clickMicrophone(); wakeHeard = false; wakeTail = ""
     }
     func clickMicrophone(quiet: Bool = false) {
         clickTalk = true; start(dictate: false, quiet: quiet); if !engine.isRunning { clickTalk = false }
@@ -2108,9 +2301,14 @@ final class App: NSObject, WKScriptMessageHandler {
         wakeTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async { [weak self] in
                 guard let self, wakeID == id else { return }
-                if let result, Self.hasWakeWord(result.bestTranscription.formattedString, word: Self.wakeName) {
-                    wakeBackoff = 1
-                    stopWake(); handsFree = true; wakeHeard = true; clickMicrophone(); wakeHeard = false
+                if let result, let tail = Self.afterWakeWord(result.bestTranscription.formattedString, word: Self.wakeName) {
+                    // Like Siri: "Clover" then a pause opens the mic; "Clover, open Safari" keeps the words. Wait out the breath.
+                    wakeTail = tail; wakeFire?.cancel()
+                    if result.isFinal { return heardWake() }
+                    let fire = DispatchWorkItem { [weak self] in if self?.wakeID == id { self?.heardWake() } }
+                    wakeFire = fire; DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: fire)
+                } else if wakeFire != nil && (error != nil || result?.isFinal == true) {
+                    heardWake()
                 } else if error != nil || result?.isFinal == true {
                     if let error { NSLog("Wake word: recognizer error %@", error.localizedDescription) }
                     if error == nil { wakeBackoff = 1 }; wakeFailed()
@@ -2286,6 +2484,7 @@ final class App: NSObject, WKScriptMessageHandler {
         if !n.isEmpty && n != "None" { sound(n, Float(Prefs.num("volume"))) }
     }
     let drawing = ScreenDrawing()
+    let buddy = Buddy()
     var drawingReply = false
     var pointContext: [String:Any]?
     var voice: Process?   // `say`, with a validated installed voice
@@ -2347,8 +2546,9 @@ final class App: NSObject, WKScriptMessageHandler {
         guard followTimer == nil else { return }
         followTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.followPointerScreen() }
     }
-    func pointElement(_ point: CGPoint) -> String {
-        guard AXIsProcessTrusted(), let app = userApp, !app.isTerminated else { return "" }
+    func pointElement(_ point: CGPoint) -> String { Self.pointElement(point, in: userApp) }
+    static func pointElement(_ point: CGPoint, in app: NSRunningApplication?) -> String {
+        guard AXIsProcessTrusted(), let app, !app.isTerminated, app.processIdentifier != getpid() else { return "" }
         var element: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(app.processIdentifier),Float(point.x),Float(point.y),&element) == .success,
               let element else { return "" }
@@ -2421,6 +2621,13 @@ final class App: NSObject, WKScriptMessageHandler {
         drawing.inputAway = { [weak self] in self?.finishPointing() }
         drawing.picked = { [weak self] r, words in self?.finishPoint([CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.maxX,y:r.maxY)],mark:words) }
         drawing.changed = { [weak self] in self?.avoidDrawing() }
+        buddy.mood = { [weak self] in
+            guard let self else { return (.idle, nil) }
+            if drawing.active, let spot = drawing.hit ?? drawing.focus { return (.guiding, spot) }
+            if engine.isRunning { return (.listening, nil) }
+            if voice?.isRunning == true || drawing.voice?.isRunning == true { return (.speaking, nil) }
+            return (busy ? .thinking : .idle, nil)
+        }
         cfg.userContentController.add(self, name: "h")
         cfg.userContentController.add(self, name: "c")
         web.setValue(false, forKey: "drawsBackground")
@@ -2977,6 +3184,21 @@ final class App: NSObject, WKScriptMessageHandler {
         }
     }
 
+    // What the mouse rests on as the user starts to talk, so "what is this?" can mean it (off with Screen: never; not from the box's own mic).
+    var hover = "", hoverID = 0
+    func capturePointer() {
+        hoverID += 1; let id = hoverID; hover = ""
+        guard !clickTalk, Prefs.str("screen") != "never", let point = CGEvent(source: nil)?.location else { return }
+        let app = NSWorkspace.shared.frontmostApplication
+        DispatchQueue.global().async { [weak self] in
+            let what = Self.pointElement(point, in: app)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, hoverID == id, !what.isEmpty else { return }
+                hover = "\(what) at (\(Int(point.x)), \(Int(point.y)))"
+            }
+        }
+    }
+
     var selKey: String { Prefs.bool("selection") ? selection.map { $0.caret ? "\u{1}" : $0.text } ?? "" : "" }   // \u{1}: no highlight, the cursor sits in a text box
 
     func captureDictationSelection(retry: Bool = false) {
@@ -3122,6 +3344,7 @@ final class App: NSObject, WKScriptMessageHandler {
     }
 
     func start(dictate: Bool, quiet: Bool = false) {
+        let tail = wakeHeard && !dictate ? wakeTail : ""   // words said in one breath with the wake word start the transcript
         handsFreeIdle += 1
         stopWake()
         if dictate && !AXIsProcessTrusted() {
@@ -3149,7 +3372,7 @@ final class App: NSObject, WKScriptMessageHandler {
             dictateFellBack = false; dictateTimedOut = false
             captureDictationSelection(); replacement = nil
             if dictateCleanup { warmDictationCleanup() }
-        } else if replying { offerText = text } else { captureSelection(); replacement = nil }
+        } else if replying { offerText = text } else { captureSelection(); capturePointer(); replacement = nil }
         if !dictate && !drawingReply { targetScreen = currentRequestScreen(panel) }   // a guide may have moved the box to another display
         text = ""; ahead = ""; speechFailed = false; consumed = 0; consumedText = ""; liveRevised = false; did = []
         if !panel.isVisible && Date().timeIntervalSince(lastDone) > 300 { js("reset"); try? FileManager.default.removeItem(atPath: recent) }
@@ -3197,9 +3420,9 @@ final class App: NSObject, WKScriptMessageHandler {
         if whisper {
             feed = nil; speechInputID = nil; analyzer = nil; reading = nil
             Whisper.shared.warm(); whisperPrompt = String(hints.joined(separator: ", ").prefix(600))   // hints read app folders: once per listen, not per pass
-            beginWhisperSegment("")
+            beginWhisperSegment(tail)
         } else {
-            let first = beginSpeechSegment("", listeningID: listeningID)
+            let first = beginSpeechSegment(tail, listeningID: listeningID)
             feed = first.feed; speechInputID = first.inputID; analyzer = first.analyzer; reading = first.reading; activeSpeechSegment = first.segment
         }
         let want = whisper ? AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)! : speechFormat ?? AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
@@ -3229,6 +3452,7 @@ final class App: NSObject, WKScriptMessageHandler {
             guard let self, listenID == listeningID else { return }
             if case .failure(let error) = result { telemetry(["error", "native", "mic_start"]); if replying { stopOfferInput() } else { hush() }; js("msg", "Mic error: \(error.localizedDescription)"); hide(after: 3); return }
             began = Date()   // measure the limit from when the mic is ready
+            if !tail.isEmpty { if whisper { whisperVoice = Date() }; heard(tail) }   // a one-breath wake ask: a pause now sends it
             Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] t in
                 guard let self, listenID == listeningID, engine.isRunning else { return t.invalidate() }
                 let f = (dictating ? dictateHotkey() : hotkey()).flags, held = Date().timeIntervalSince(began)
@@ -3922,7 +4146,7 @@ final class App: NSObject, WKScriptMessageHandler {
         do {
             var request: [String:Any] = ["front":mine, "task":t]
             if let remaining { request["remaining"] = remaining; request["done"] = did }
-            if let point { request["point"] = point }
+            if let point { request["point"] = point } else if !hover.isEmpty { request["hover"] = hover }
             if let drawn { request["drawing"] = drawn }
             if !replyAgent.isEmpty { request["agentCard"] = replyAgent }
             var data = try JSONSerialization.data(withJSONObject:request); data.append(10)

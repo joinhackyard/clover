@@ -609,6 +609,7 @@ for words in ["hey", "attic", "cloveres", "xclover", "clover2", "éclover", "clo
 for words in ["hey Jarvis", "JARVIS!"] { precondition(Harness.hasWakeWord(words, word: "jarvis"), words) }
 for words in ["Clover", "jarvisx"] { precondition(!Harness.hasWakeWord(words, word: "jarvis"), words) }
 precondition(Harness.hasWakeWord("ok hey computer now", word: "hey computer") && !Harness.hasWakeWord("heyxcomputer", word: "hey.computer"), "phrases match as plain text")
+precondition(Harness.afterWakeWord("Hey Clover, open Safari.") == "open Safari" && Harness.afterWakeWord("Clover") == "" && Harness.afterWakeWord("open Safari") == nil, "one-breath asks keep the words after the wake word")
 print("pill gives the box back")
 '''
         self.assertIn('pill gives the box back', run_swift(self, swift))

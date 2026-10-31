@@ -73,7 +73,7 @@ Ask for something new once and Clover works out the steps. Ask again and it runs
 <summary><b>Hands-free and voice commands</b></summary>
 <br>
 
-Turn on **Wake word** in Settings → General → Hands-free (off by default). The word is “Clover” unless you type your own. Say it, with or without “hey” first; a little chirp means Clover is listening. Speech is recognized on your Mac only.
+Say **“Clover”** and it starts listening, like Siri. Say it alone and wait for the chirp, or in one breath: “Clover, open Safari.” Turn it off or pick your own word in Settings → General → Hands-free. Speech is recognized on your Mac only.
 
 After each answer Clover listens again. In hands-free chats it reads answers aloud (Settings → **Read answers aloud in hands-free chats**) and plays a soft chime when it’s your turn. Clicking other apps never closes a hands-free chat. While the wake word is on, macOS shows the orange mic dot.
 
@@ -155,6 +155,8 @@ Only clearly sideways (or, on a card, clearly downward) movement counts, never o
 **The box.** Click any answer to copy it. Click your request to edit and ask again, or press ↑ in an empty typing box to recall it. Answers come with code blocks and copy buttons, link chips, tables and math. While Clover works in a covered window, another Space or another display, a live mini screen shows that window.
 
 **Dictate anywhere.** Hold fn to talk, let go to insert. Double-tap to lock it on. **Verbatim** types Apple’s on-device transcript with no AI. **Clean up** makes one quick AI pass that keeps your words, fixes what it clearly misheard, drops the “um”s, honours “scratch that”, and turns “new line” into formatting. For other languages pick **Whisper** in Settings → General → Speech model; it runs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your Mac.
+
+**The buddy.** A little clover rides beside your pointer. It perks up while it listens, turns its leaves while it thinks, smiles while it talks, and while a guide is up it flies over and waits next to the spot to click. Ask “what is this?” and Clover knows what your mouse is resting on. It fades back when you’re not moving and never takes a click. Turn it off in Settings → General → **Buddy by your pointer**.
 
 **Point at your screen.** Click it next to the mic, then click, circle or scribble on anything and ask about it. The other way around, ask “where do I…?” or “explain this and draw it” and Clover draws boxes, arrows and labels over your screen, one step at a time.
 
