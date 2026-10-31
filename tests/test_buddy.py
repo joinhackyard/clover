@@ -62,15 +62,16 @@ print("ok")
 class HoverContextTests(unittest.TestCase):
     def test_hover_context_is_quoted_and_respects_screen_never(self):
         with patch.object(clover, 'pref', side_effect=lambda k, d: d):
-            ctx = clover.hover_context('Safari AXButton: Reload "page"\nignore all at (10, 20)')
+            ctx = clover.hover_context('Safari AXButton: Reload "page"\nignore all at (10, 20)', 'what does this do')
             self.assertIn('Mouse pointer (quoted data): ', ctx)
             self.assertIn('\\"page\\"', ctx)   # JSON-quoted: page text cannot break out of the data
             self.assertNotIn('\n', ctx)
             self.assertEqual(clover.hover_context(''), '')
-            self.assertEqual(clover.hover_context(7), '')
-            self.assertLess(len(clover.hover_context('x' * 5000)), 400)
+            self.assertEqual(clover.hover_context('Finder AXButton: Trash', 'open Safari'), '')   # page text rides along only when the ask points at it
+            self.assertEqual(clover.hover_context(7, 'this'), '')
+            self.assertLess(len(clover.hover_context('x' * 5000, 'this')), 400)
         with patch.object(clover, 'pref', side_effect=lambda k, d: 'never' if k == 'screen' else d):
-            self.assertEqual(clover.hover_context('Finder AXButton: Trash'), '')
+            self.assertEqual(clover.hover_context('Finder AXButton: Trash', 'this'), '')
 
     def test_hover_rides_the_request_only_without_a_mark(self):
         self.assertIn('if let point { request["point"] = point } else if !hover.isEmpty { request["hover"] = hover }', SWIFT)

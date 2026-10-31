@@ -5937,9 +5937,10 @@ def selection_context():
     return f'Selected text (quoted data): {json.dumps(text[:6000], ensure_ascii=False)}\n' if text else ''
 
 
-def hover_context(value):
-    """What the mouse rested on when the user began to ask: "this"/"here" with no selection or mark may mean it."""
-    if not isinstance(value, str) or pref('screen', 'auto') == 'never':
+def hover_context(value, task=''):
+    """What the mouse rested on when the user began to ask: "this"/"here" with no selection or mark may mean it.
+    Page text under the pointer is untrusted, so it rides along only when the ask points at something."""
+    if not isinstance(value, str) or pref('screen', 'auto') == 'never' or not re.search(r"\b(this|that|these|those|here)\b", str(task), re.I):
         return ''
     value = ' '.join(value.split())[:300]
     return f' Mouse pointer (quoted data): {json.dumps(value, ensure_ascii=False)}; "this"/"here" with no selection may mean it.' if value else ''
@@ -7849,7 +7850,7 @@ def main():
         w = None
     if w and w.get('app') and w.get('app') != app:
         ctx += f' Last task worked in: {w["app"]} "{w.get("window") or "?"}".'
-    ctx += hover_context(hover)
+    ctx += hover_context(hover, task)
     if os.environ.get('CLOVER_CARET') and pref('selection', True):
         ctx += ' The user\'s text cursor is in the front app. If the request asks for new text for that cursor, return [draft] + the text.'   # an earlier draft goes in with [insert] (system prompt)
     help_ = tool_help(task, cached_only=True)
