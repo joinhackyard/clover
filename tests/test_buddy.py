@@ -53,7 +53,9 @@ print("ok")
         self.assertIn('panel.ignoresMouseEvents = true', buddy)   # never steals a click
         self.assertIn('applySharing(panel)', buddy)   # hidden from screen sharing like every Clover window
         self.assertIn('accessibilityDisplayShouldReduceMotion', buddy)
-        self.assertIn('Prefs.bool("paused")', buddy)
+        self.assertIn('var allowed: () -> Bool = { false }', buddy)   # hidden until App wires the setting
+        self.assertIn('var enabled: Bool { allowed() }', buddy)
+        self.assertIn('buddy.allowed = { Prefs.bool("buddy") && !Prefs.bool("paused") }', SWIFT)   # off when the setting is off or Clover is paused
         settings = (ROOT / 'ui/settings.html').read_text()
         self.assertIn('data-k="buddy"', settings)
         self.assertIn('buddy: true', settings)

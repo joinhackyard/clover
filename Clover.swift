@@ -1979,7 +1979,9 @@ final class Buddy: NSObject {
         guard enabled else { return }
         outcome = (m, Date().addingTimeInterval(BuddyOutcome.lasts)); check()
     }
-    var enabled: Bool { Prefs.bool("buddy") && !Prefs.bool("paused") }
+    // App supplies the setting (buddy on, Clover not paused); hidden until it does.
+    var allowed: () -> Bool = { false }
+    var enabled: Bool { allowed() }
     override init() {
         super.init()
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.ignoresMouseEvents = true   // never takes a click
@@ -2889,6 +2891,7 @@ final class App: NSObject, WKScriptMessageHandler {
         drawing.inputAway = { [weak self] in self?.finishPointing() }
         drawing.picked = { [weak self] r, words in self?.finishPoint([CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.maxX,y:r.maxY)],mark:words) }
         drawing.changed = { [weak self] in self?.avoidDrawing() }
+        buddy.allowed = { Prefs.bool("buddy") && !Prefs.bool("paused") }
         buddy.mood = { [weak self] in
             guard let self else { return (.idle, nil) }
             if drawing.active, let spot = drawing.hit ?? drawing.focus { return (.guiding, spot) }
