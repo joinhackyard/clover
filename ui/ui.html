@@ -278,6 +278,14 @@
     transition: max-height 220ms var(--ease), opacity var(--exit) ease, transform var(--exit) var(--ease), margin 220ms var(--ease), padding 220ms var(--ease); }
   .ok.gone { max-height: 0; opacity: 0; transform: scale(.98); margin-top: 0; padding-top: 0; padding-bottom: 0; }
   .ok b { display: block; font-size: 15px; font-weight: 600; letter-spacing: -.12px; line-height: 1.35; }
+  .ok { position: relative; }
+  .ok .cd { position: absolute; top: 12px; right: 12px; width: 22px; height: 22px; display: grid; place-items: center; }
+  .ok .cd svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ok .cd circle { fill: none; stroke: var(--fill); stroke-width: 2; }
+  .ok .cd circle.arc { stroke: var(--ink-2); stroke-linecap: round; }
+  .ok .cd.held circle.arc { stroke: var(--ink); }
+  .ok .cd i { font: 600 10px var(--font); font-style: normal; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .ok:has(.cd) b { padding-right: 28px; }
   .ok code { display: block; margin-top: 8px; padding: 7px 9px; border-radius: 8px; background: var(--fill); font: 12px/16px var(--mono); color: var(--ink-2); max-height: 16px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: max-height 260ms var(--ease), color 150ms ease; }
   .ok code.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1315,7 +1323,7 @@
       return true;
     },
     notice(s) { status(s, true); },
-    ask([q, cmd, retry, details]) {   // retry: a failure card (Not now / Retry) instead of an approval
+    ask([q, cmd, retry, details, wait]) {   // retry: a failure card (Not now / Retry) instead of an approval; wait: an optional countdown (s)
       $('thread').querySelectorAll('.ok').forEach(e => e.remove()); unpin(); unstream();
       const d = document.createElement('div'); d.className = 'ok';
       if (retry) {
@@ -1336,12 +1344,34 @@
       d.onanimationend = () => d.style.animation = 'none';   // so the shrink below can transition
       const detailsBtn = d.querySelector('.details');
       if (detailsBtn) detailsBtn.onclick = e => { e.stopPropagation(); post({ copy: details }); };
+      const shown = performance.now(), timed = !retry && wait >= 1 && wait <= 10;
       d.querySelectorAll(':scope > div > button').forEach((b, i) => b.onclick = e => {
         e.stopPropagation(); if (d.classList.contains('gone')) return;
+        if (timed && e.isTrusted && performance.now() - shown < 500) return;   // a click already on its way when the card appeared is not an answer
         post(retry ? { pick: b.dataset.answer } : { allow: !!i }); clockGo(); status(retry ? (i ? 'Trying again' : 'Not now') : i ? 'Allowed' : 'Not allowed', true); setState('solving');
         d.classList.add('gone'); follow(360); setTimeout(() => { d.remove(); fit(); }, 360);
       });
       (turn() || $('thread')).append(d); setState('breathing'); status('Waiting for you'); clockHold(); fit();
+      if (timed) {   // the countdown ring: running out means Don't Allow; hovering the card holds it
+        const ring = document.createElement('span'); ring.className = 'cd'; ring.setAttribute('aria-hidden', 'true');
+        ring.innerHTML = '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle class="arc" cx="10" cy="10" r="8"/></svg><i></i>';
+        d.append(ring);
+        const arc = ring.querySelector('.arc'), num = ring.querySelector('i'), full = 2 * Math.PI * 8, total = wait * 1000;
+        let left = total, last = performance.now(), held = false;
+        d.addEventListener('mouseenter', () => { held = true; ring.classList.add('held'); });
+        d.addEventListener('mouseleave', () => { held = false; last = performance.now(); ring.classList.remove('held'); });
+        arc.style.strokeDasharray = full;
+        const tick = () => {   // a steady 50 ms beat: keeps time even while the box is faded or behind
+          const now = performance.now();
+          if (!d.isConnected || d.classList.contains('gone')) return clearInterval(beat);
+          if (!held) left -= now - last; last = now;
+          arc.style.strokeDashoffset = full * (1 - Math.max(0, left) / total); num.textContent = Math.max(1, Math.ceil(left / 1000));
+          if (left > 0) return;
+          clearInterval(beat); post({ allow: false }); clockGo(); status('Not allowed in time', true); setState('solving');
+          d.classList.add('gone'); follow(360); setTimeout(() => { d.remove(); fit(); }, 360);
+        };
+        const beat = setInterval(tick, 50); tick();
+      }
       setTimeout(() => {
         if (!d.isConnected || d.classList.contains('gone')) return;
         post(retry ? { pick: 'n' } : { allow: false }); clockGo(); d.remove(); status(retry ? 'Offer expired' : 'Approval expired', true); setState('solving'); fit();

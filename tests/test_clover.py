@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import shlex
 import unittest
 from unittest.mock import patch
 
@@ -936,7 +937,7 @@ print(json.dumps({{'response': 'Only answering.'}}))
         home = Path(scratch_dir(self)); app = home / 'Clover.app'; app.mkdir()
         script = app / 'clover.py'; script.write_text(Path(clover.ME).read_text())
         (app / 'clover_engine.py').write_text((Path(clover.ME).parent / 'clover_engine.py').read_text())   # build.sh ships both
-        env = {k: v for k, v in os.environ.items() if not k.startswith('CLOVER_')} | {'HOME': str(home), 'CLOVER_DIR': str(home), 'CLOVER_CLIENT': 'antigravity'}
+        env = {k: v for k, v in os.environ.items() if not k.startswith('CLOVER_') and k != 'PYTHONDONTWRITEBYTECODE'} | {'HOME': str(home), 'CLOVER_DIR': str(home), 'CLOVER_CLIENT': 'antigravity'}   # a shell that turns bytecode off would hide the cache
         event = json.dumps({'tool_name': 'exec', 'tool_input': {'command': 'env FIXTURE=1 rm /tmp/file'}})
         run = lambda *a, stdin='': subprocess.run([*a], input=stdin, env=env, capture_output=True, text=True, cwd=home, timeout=20)
         for args, stdin in ((['--gate'], event), (['--no-such-flag'], '')):
@@ -1224,7 +1225,7 @@ print(json.dumps({{'response': 'Only answering.'}}))
     def test_read_only_question_tools_stay_on_haiku_without_a_completion_marker(self):
         events=[]
         for n, name, inp in [('1','WebSearch',{'query':'fixture question'}), ('2','WebFetch',{'url':'https://fixture.invalid'}),
-                             ('3','Bash',{'command':f'{sys.executable} {clover.ME} --window'})]:
+                             ('3','Bash',{'command':f'{sys.executable} {shlex.quote(clover.ME)} --window'})]:
             events.extend([{'type':'assistant','message':{'content':[{'type':'tool_use','id':n,'name':name,'input':inp}]}},
                            {'type':'user','message':{'content':[{'type':'tool_result','tool_use_id':n,'content':'Source text'}]}}])
         p=unittest.mock.Mock(); p.stdin=io.StringIO(); p.ask=''; p.returncode=0

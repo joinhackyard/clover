@@ -226,7 +226,9 @@ print("typing capture ok")
 
     def test_capture_is_async_and_cancelled_or_stale_results_are_ignored(self):
         source = (ROOT / 'Clover.swift').read_text().split('final class App: NSObject, WKScriptMessageHandler {',1)[1]
-        capture = source[source.index('    func captureSelection()'):source.index('    func captureDictationSelection(')]
+        capture = source[source.index('    func captureSelection()'):]
+        capture = capture[:capture.index('\n    }\n') + 7]   # just the function: pointer capture sits between it and selKey
+        capture += source[source.index('    var selKey: String'):].split('\n', 1)[0] + '\n'
         finish = source[source.index('    func finish()'):source.index('        aheadItem?.cancel()', source.index('    func finish()'))] + '        finished += 1\n    }\n'
         swift = '''import Foundation
 struct Prefs { static func bool(_ key: String) -> Bool { true } }

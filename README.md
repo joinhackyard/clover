@@ -56,6 +56,8 @@ curl -fsSL https://raw.githubusercontent.com/joinhackyard/clover/main/install.sh
 |---|---|
 | *“Code on my big screen, Chrome and Terminal on the laptop.”* | Arranges three windows across two displays. |
 | *“Open Spotify.”* or *“Terminal on the left.”* | Runs instantly, with no AI at all. |
+| *“Scroll down 5.”*, *“next tab”*, *“zoom in”*, *“undo”* | Instant keys, no AI. *“Again”* repeats the last scroll; *“a little more”* goes half as far. |
+| *“Note for Safari: open links in a new tab.”* | Keeps a note for that one app and uses it whenever Safari is in front. |
 | *“Find my notes about the Tokyo trip.”* | Searches your files by what’s inside them and opens the match on your other screen. |
 | *“What’s wrong with this code?”* | Looks at your screen and answers in a line. |
 | *“Reply to this. Thursday works, send me a time.”* | Reads the email on screen and writes the reply. Insert puts it at your cursor. It never sends. |
@@ -67,13 +69,17 @@ curl -fsSL https://raw.githubusercontent.com/joinhackyard/clover/main/install.sh
 
 Ask for something new once and Clover works out the steps. Ask again and it runs in a blink, with no AI. Say “remember…” and every ask after that knows it.
 
+**Instant commands.** These run on the spot in any app, with no AI: “scroll up/down N” (up to 30 notches), “page up/down N” (up to 10 pages), “next tab”, “previous tab”, “zoom in”, “zoom out”, “reset zoom”, “undo” and “redo”. With a browser in front, “find”, “go forward”, “reload” and “new tab” do too. For 15 seconds after a scroll, “again” repeats it and “a little more” goes half as far. Two steps in one breath (“scroll down, then reload”) go to the AI instead.
+
+**Per-app notes.** Say “note for Figma: frames are 1440 wide” or “in Mail, remember I sign as Sam”, and “forget the notes for Figma” to clear them. Only the front app’s notes go into an ask. Clover keeps up to 10 apps with the newest 5 notes each; `python3 clover.py --app-notes list|add|remove` manages them from the command line.
+
 </details>
 
 <details>
 <summary><b>Hands-free and voice commands</b></summary>
 <br>
 
-Turn on **Wake word** in Settings → General → Hands-free (off by default). The word is “Clover” unless you type your own. Say it, with or without “hey” first; a little chirp means Clover is listening. Speech is recognized on your Mac only.
+Say **“Clover”** and it starts listening, like Siri. Say it alone and wait for the chirp, or in one breath: “Clover, open Safari.” Turn it off or pick your own word in Settings → General → Hands-free. Speech is recognized on your Mac only.
 
 After each answer Clover listens again. In hands-free chats it reads answers aloud (Settings → **Read answers aloud in hands-free chats**) and plays a soft chime when it’s your turn. Clicking other apps never closes a hands-free chat. While the wake word is on, macOS shows the orange mic dot.
 
@@ -85,6 +91,8 @@ After each answer Clover listens again. In hands-free chats it reads answers alo
 | “copy that” | Copies the last answer |
 | “say that again”, “repeat that” | Reads the last answer again |
 | “be quiet”, “shush” | Stops talking and listening until you say “Clover” |
+
+Say only “stop”, “cancel”, “never mind” or “forget it” (or the same in Spanish or French) and the ask is dropped without reaching the AI. Sound tags such as `[BLANK_AUDIO]`, `(coughs)` or `[music]` are cleaned from what you said first, and a clip that was only noise ends quietly.
 
 Clover has its own little sound pack too (Pip, Hop, Bloom, Hush, Chirp), or classic Mac sounds, or silence.
 
@@ -126,6 +134,13 @@ Settings → Account & Access → **Safety** has three modes:
 
 In every mode, for every AI provider, `rm`, `sudo`, disk tools, shutdown and `git push` stay blocked. Every exact command is in the ask log.
 
+- **Downloaded code never runs.** A command that pipes a download or a decoded blob into a shell or interpreter is denied in every mode, even after an Allow, and so is running a file the same command just downloaded. Any other command that both fetches and runs an interpreter waits for your Allow, with the whole command on the card.
+- **Risky buttons ask first.** Clicks on send, delete, pay, purchase, password, sign in, transfer or unsubscribe controls show an Allow card, in English, Spanish, French, German, Portuguese, Hindi, Chinese and Japanese. Auto mode still asks before deleting or paying.
+- **Terminals ask before running.** Pressing Return, Enter or a line break typed into a terminal app, and any Control chord sent to one, asks first.
+- **Allow card countdown.** Off by default; pick 3, 5 or 10 seconds in Settings → Account & Access. Running out answers Don’t Allow, hovering the card pauses it, and clicks in its first half second are ignored.
+
+**Stop everything.** Press <kbd>esc</kbd> twice within a second, from any app, and Clover stops the ask and its actions, background agents, speech, the mic and any drawing on screen. One press keeps its usual job. If you take over the mouse or keyboard while Clover is clicking or typing, it pauses that action and tells you so.
+
 </details>
 
 <details>
@@ -156,6 +171,8 @@ Only clearly sideways (or, on a card, clearly downward) movement counts, never o
 
 **Dictate anywhere.** Hold fn to talk, let go to insert. Double-tap to lock it on. **Verbatim** types Apple’s on-device transcript with no AI. **Clean up** makes one quick AI pass that keeps your words, fixes what it clearly misheard, drops the “um”s, honours “scratch that”, and turns “new line” into formatting. For other languages pick **Whisper** in Settings → General → Speech model; it runs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your Mac.
 
+**The buddy.** A little clover rides beside your pointer. It perks up while it listens, turns its leaves while it thinks, smiles while it talks, and while a guide is up it flies over and waits next to the spot to click. Before Clover clicks, types, drags or scrolls, the buddy flies to that spot first, and a short bubble beside it says the step (“Clicking Send”). It shows a check when the job is done, a red mark on an error, and a pause badge while an Allow card waits on you. Reduce Motion swaps the flight for a fade. Ask “what is this?” and Clover knows what your mouse is resting on. It fades back when you’re not moving and never takes a click. Turn it off in Settings → General → **Buddy by your pointer**.
+
 **Point at your screen.** Click it next to the mic, then click, circle or scribble on anything and ask about it. The other way around, ask “where do I…?” or “explain this and draw it” and Clover draws boxes, arrows and labels over your screen, one step at a time.
 
 </details>
@@ -167,6 +184,31 @@ Only clearly sideways (or, on a card, clearly downward) movement counts, never o
 Ask for something big (“find me USB-C hubs”) and Clover hands it to a background agent while you keep working; a chip shows its live steps. Say “every weekday at 8, summarize my calendar” for a routine, or “tell me when the build is done” to watch a window with no AI while it waits. Agents and routines run on Claude Code.
 
 **Meeting Copilot** (Settings → Meetings): live answers during calls, local transcripts under `~/.config/clover/meetings/`, and a recap afterwards, by AI or fully on your Mac.
+
+</details>
+
+<details>
+<summary><b>Use Clover from other AI apps (MCP)</b></summary>
+<br>
+
+`python3 clover.py --mcp` runs Clover as an MCP server over stdio. Point any MCP client at it:
+
+```json
+{
+  "mcpServers": {
+    "clover": { "command": "python3", "args": ["/Users/you/.clover/clover.py", "--mcp"] }
+  }
+}
+```
+
+| Tool | What it does |
+|---|---|
+| `clover_ask` | Runs a request through Clover as a typed ask and returns the answer. |
+| `clover_look` | Reads the text of the front window, or a named app’s. |
+| `clover_stop` | Stops the running ask. |
+| `clover_status` | Whether Clover is busy, its version and its permission mode. |
+
+A connected app is never treated as you. Its asks always run in Ask first mode, so every risky action shows an Allow card, whatever your own setting. They run no instant commands, start no agents, teach Clover nothing and stay out of your history. `clover_look` asks you once per app per connection before sharing any window, and never reads password managers, Keychain Access, Passwords, Messages, Mail or System Settings.
 
 </details>
 
@@ -213,7 +255,7 @@ Offline regressions for the brain, the provider engine (against mock Claude, Ope
 | Where | What lives there |
 |---|---|
 | `Clover.swift` | The app: hotkey, wake word, speech, overlay, sounds, gestures, windows |
-| `clover.py` | The brain: instant commands, system prompt, helpers for windows, web and screen, the safety gate |
+| `clover.py` | The brain: instant commands, system prompt, helpers for windows, web and screen, the safety gate, the MCP server (`--mcp`) |
 | `clover_engine.py` | Clover’s own model engine for API keys |
 | `ui/` | The overlay, setup, Settings, agents and meeting pages, the orb and the sound pack |
 | `docs/` | The website, published to [joinhackyard.github.io/clover](https://joinhackyard.github.io/clover/) by `.github/workflows/pages.yml` |

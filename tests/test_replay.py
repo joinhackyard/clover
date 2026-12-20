@@ -1,6 +1,7 @@
 """Replay actions use scratch storage and fake app workers, never paid calls or personal apps."""
 import json
 import os
+import shlex
 from pathlib import Path
 import sys
 import time
@@ -92,8 +93,8 @@ class ReplayTests(unittest.TestCase):
         clover.save_skills({'do fixture':{'cmds':['peekaboo click --id 12'],'reply':'Done.','mine':True}})
         with patch.object(clover.subprocess,'run') as run:self.assertIsNone(clover.replay('do fixture'));run.assert_not_called()
         self.assertIsNone(clover.shortcut_commands('do fixture',[self.commands[-1]+' && open -a Fixture']))
-        self.assertIsNone(clover.shortcut_commands('do fixture',[clover.ME+' ask again']))
-        reply,saved=clover.remember_workflow('nested fixture',f'Done. [workflow nested fixture | Use the native app.] [replay python3 {clover.ME} ask again]',True,['open Fixture'])
+        self.assertIsNone(clover.shortcut_commands('do fixture',[shlex.quote(clover.ME)+' ask again']))
+        reply,saved=clover.remember_workflow('nested fixture',f'Done. [workflow nested fixture | Use the native app.] [replay python3 {shlex.quote(clover.ME)} ask again]',True,['open Fixture'])
         self.assertTrue(saved);self.assertNotIn('nested fixture',clover.skills())
 
     def test_native_menu_bypasses_map_capture_but_waits_for_confirmation(self):

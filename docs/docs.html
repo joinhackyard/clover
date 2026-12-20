@@ -80,16 +80,17 @@
     <a href="#install">Install</a><a href="#first-run">First run</a><a href="#ai">Choose your AI</a>
     <h6>Using Clover</h6>
     <a href="#shortcut">The shortcut and the box</a><a href="#hands-free">Hands-free</a><a href="#gestures">Gestures</a><a href="#dictate">Dictate anywhere</a><a href="#point">Point and draw</a>
+    <a href="#instant">Instant commands</a><a href="#buddy">The buddy</a>
     <a href="#agents">Agents, routines and watching</a><a href="#meetings">Meeting Copilot</a><a href="#memory">Memory and learning</a>
     <h6>Trust</h6>
-    <a href="#permissions">Permissions and safety</a><a href="#privacy">Privacy</a>
+    <a href="#permissions">Permissions and safety</a><a href="#stop">Stop and take over</a><a href="#privacy">Privacy</a>
     <h6>More</h6>
-    <a href="#updates">Updates and uninstall</a><a href="#source">Build from source</a><a href="#faq">Troubleshooting</a>
+    <a href="#mcp">Use from other AI apps</a><a href="#updates">Updates and uninstall</a><a href="#source">Build from source</a><a href="#faq">Troubleshooting</a>
   </aside>
 
   <article>
     <nav class="mobile-toc" aria-label="Contents">
-      <a href="#install">Install</a><a href="#ai">AI</a><a href="#shortcut">Shortcut</a><a href="#hands-free">Hands-free</a><a href="#gestures">Gestures</a><a href="#dictate">Dictate</a><a href="#point">Point</a><a href="#agents">Agents</a><a href="#meetings">Meetings</a><a href="#permissions">Safety</a><a href="#privacy">Privacy</a><a href="#faq">Help</a>
+      <a href="#install">Install</a><a href="#ai">AI</a><a href="#shortcut">Shortcut</a><a href="#hands-free">Hands-free</a><a href="#gestures">Gestures</a><a href="#dictate">Dictate</a><a href="#point">Point</a><a href="#instant">Instant</a><a href="#buddy">Buddy</a><a href="#agents">Agents</a><a href="#meetings">Meetings</a><a href="#permissions">Safety</a><a href="#stop">Stop</a><a href="#privacy">Privacy</a><a href="#mcp">MCP</a><a href="#faq">Help</a>
     </nav>
     <header>
             <h1 class="display">Clover, start to finish.</h1>
@@ -145,7 +146,7 @@
       <h2>The shortcut and the box</h2>
       <p>Hold <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>space</kbd>, talk, and let go. Choose <strong>Hold to talk</strong> or <strong>Press to toggle</strong> in Settings → General → Shortcut behavior, or record your own shortcut.</p>
       <ul>
-        <li>Pressing the shortcut while Clover answers stops it; while it’s speaking, it stops the voice. <kbd>esc</kbd> cancels listening without sending.</li>
+        <li>Pressing the shortcut while Clover answers stops it; while it’s speaking, it stops the voice. <kbd>esc</kbd> cancels listening without sending; press it twice to <a href="#stop">stop everything</a>.</li>
         <li>Hover the box and a typing field grows in; type instead of talking whenever you like. Press <kbd>↑</kbd> in an empty field to recall your last request.</li>
         <li>Click an answer to copy it. Click your request to edit it and ask again.</li>
         <li>Under every answer: <strong>Copy</strong>, <strong>Read aloud</strong> and <strong>Follow up</strong>. Code blocks get their own Copy button; links become chips with their site.</li>
@@ -155,7 +156,7 @@
 
     <section id="hands-free">
       <h2>Hands-free</h2>
-      <p>Turn on <strong>Wake word</strong> in Settings → General → Hands-free (it’s off by default). The word is “Clover” unless you type your own; say it with or without “hey”. A little chirp means it’s listening. Speech is recognized on your Mac only, and macOS shows the orange mic dot while the wake word is on.</p>
+      <p>Say <strong>“Clover”</strong> and it starts listening, like Siri. Say it alone and wait for the chirp, or in one breath: “Clover, open Safari.” Turn it off or pick your own word in Settings → General → Hands-free. Speech is recognized on your Mac only, and macOS shows the orange mic dot while the wake word is on.</p>
       <p>After each answer Clover listens again, reads answers aloud (Settings → <strong>Read answers aloud in hands-free chats</strong>) and plays a soft chime when it’s your turn. Clicking other apps never closes a hands-free chat.</p>
       <h3>Voice commands</h3>
       <p>These never reach the AI:</p>
@@ -168,6 +169,7 @@
           <tr><td>“be quiet”, “shush”</td><td>Stops talking and listening until you say “Clover”</td></tr>
         </tbody>
       </table>
+      <p>Say only “stop”, “cancel”, “never mind” or “forget it” (or the same in Spanish or French) and the ask is dropped without reaching the AI. Sound tags such as <code>[BLANK_AUDIO]</code>, <code>(coughs)</code> or <code>[music]</code> are cleaned from what you said first, and a clip that was only noise ends quietly.</p>
     </section>
 
     <section id="gestures">
@@ -211,6 +213,34 @@
       <h2>Point and draw</h2>
       <p>Click <strong>Point at your screen</strong> next to the mic, then click, circle or scribble on anything and ask about it. The other way round, ask “where do I…?” and a ring lights up the spot, or ask “explain this and draw it” and Clover draws boxes, arrows and labels over your screen one step at a time, like a whiteboard.</p>
     </section>
+    <section id="instant">
+      <h2>Instant commands</h2>
+      <p>These run on the spot, with no AI and no cost:</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Say</th><th>Clover</th></tr></thead>
+        <tbody>
+          <tr><td>“scroll down 5”, “scroll up 3”</td><td>Scrolls that many notches, up to 30.</td></tr>
+          <tr><td>“page down 2”, “page up”</td><td>Moves that many pages, up to 10.</td></tr>
+          <tr><td>“next tab”, “previous tab”</td><td>Switches tabs in any app that has them.</td></tr>
+          <tr><td>“zoom in”, “zoom out”, “reset zoom”</td><td>Zooms the front app.</td></tr>
+          <tr><td>“undo”, “redo”</td><td>Undoes or redoes in the front app.</td></tr>
+          <tr><td>“find”, “go forward”, “reload”, “new tab”</td><td>Browser keys, when a browser is in front.</td></tr>
+          <tr><td>“again”, “a little more”</td><td>For 15 seconds after a scroll: repeats it, or goes half as far.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Two steps in one breath (“scroll down, then reload”) go to the AI instead, so you never get half a job.</p>
+    </section>
+    <section id="buddy">
+      <h2>The buddy</h2>
+      <p>A little clover rides beside your pointer. It perks up while it listens, turns its leaves while it thinks and smiles while it talks. Turn it off in Settings → General → <strong>Buddy by your pointer</strong>.</p>
+      <ul>
+        <li><strong>It shows where Clover will act.</strong> Before Clover clicks, types, drags or scrolls, the buddy flies to that spot and lands with a small ring, so you see the target first.</li>
+        <li><strong>It says the step.</strong> A short bubble beside it reads out what is happening, like “Clicking Send”, then fades.</li>
+        <li><strong>It shows how things went.</strong> A green check when the job is done, a red mark on an error, and an amber pause badge while an Allow card or a choice waits on you.</li>
+        <li><strong>Reduce Motion</strong> swaps the flight for a quick fade.</li>
+      </ul>
+      <p>The buddy and its bubble never take a click.</p>
+    </section>
 
     <section id="agents">
       <h2>Agents, routines and watching</h2>
@@ -231,6 +261,10 @@
       <h2>Memory and learning</h2>
       <p>Say “remember…” and every ask after that knows it. Settings → Memory shows and edits what Clover remembers.</p>
       <p>Ask for something new once and Clover works out the steps; ask again and it runs in a blink, with no AI. Opening apps, moving windows, playing music and web searches never need AI at all. Teach it phrases too: “when I say focus mode, close Slack and open my to-do list.”</p>
+      <h3>Per-app notes</h3>
+      <p>Say “note for Safari: open links in a new tab” or “in Mail, remember I sign as Sam” to keep a note for one app, and “forget the notes for Safari” to clear them. Only the front app’s notes go into an ask. Clover keeps up to 10 apps with the newest 5 notes each, 200 characters per note. From the command line:</p>
+      <div class="cmd"><code>python3 clover.py --app-notes list</code><button class="copy">Copy</button></div>
+      <p><code>--app-notes add &lt;app&gt; &lt;note&gt;</code> and <code>--app-notes remove &lt;app&gt;</code> add and remove them.</p>
     </section>
 
     <section id="permissions">
@@ -246,6 +280,19 @@
       </table>
       <div class="note"><b>Always blocked:</b> in every mode, for every provider, <code>rm</code>, <code>sudo</code>, disk tools, shutdown and <code>git push</code>. Every exact command Clover runs is in the ask log.</div>
       <p>Calendar changes show the old and new time on a card first. Adding is immediate; moving or deleting asks. Replies Clover writes go at your cursor. It never sends them.</p>
+      <h3>Extra guards</h3>
+      <ul>
+        <li><strong>Downloaded code never runs.</strong> A command that pipes a download or a decoded blob into a shell or interpreter is denied in every mode, even after an Allow, and so is running a file the same command just downloaded. Any other command that both fetches and runs an interpreter waits for your Allow, with the whole command on the card.</li>
+        <li><strong>Risky buttons ask first.</strong> Clicks on send, delete, pay, purchase, password, sign in, transfer or unsubscribe controls show an Allow card, in English, Spanish, French, German, Portuguese, Hindi, Chinese and Japanese. Auto mode still asks before deleting or paying.</li>
+        <li><strong>Terminals ask before running.</strong> Pressing Return, Enter or a line break typed into a terminal app, and any Control chord sent to one, asks first.</li>
+      </ul>
+      <h3>Allow card countdown</h3>
+      <p>Settings → Account &amp; Access → <strong>Allow card countdown</strong>: off by default, or 3, 5 or 10 seconds. A ring on the card counts down and running out answers Don’t Allow. Hover the card to pause it; clicks in its first half second are ignored, so a stray click never answers it.</p>
+    </section>
+    <section id="stop">
+      <h2>Stop and take over</h2>
+      <p>Press <kbd>esc</kbd> twice within a second, from any app, and Clover stops everything: the ask and its actions, background agents, speech, the mic and any drawing on screen. One press keeps its usual job.</p>
+      <p>If you start typing, clicking, scrolling or moving the mouse while Clover is clicking or typing for you, it pauses that action, and the box and the buddy tell you it stopped because you took over.</p>
     </section>
 
     <section id="privacy">
@@ -258,6 +305,23 @@
       </ul>
     </section>
 
+    <section id="mcp">
+      <h2>Use from other AI apps</h2>
+      <p>Clover can run as an MCP server over stdio, so another AI app on your Mac can ask it to act or read a window:</p>
+      <div class="cmd"><code>python3 ~/.clover/clover.py --mcp</code><button class="copy">Copy</button></div>
+      <p>In your MCP client’s config, point a server at that command (use the full path to <code>clover.py</code> in your copy):</p>
+      <div class="cmd"><code>{"mcpServers": {"clover": {"command": "python3", "args": ["/Users/you/.clover/clover.py", "--mcp"]}}}</code><button class="copy">Copy</button></div>
+      <table>
+        <thead><tr><th>Tool</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>clover_ask</code></td><td>Runs a request through Clover as a typed ask and returns the answer.</td></tr>
+          <tr><td><code>clover_look</code></td><td>Reads the text of the front window, or a named app’s.</td></tr>
+          <tr><td><code>clover_stop</code></td><td>Stops the running ask.</td></tr>
+          <tr><td><code>clover_status</code></td><td>Whether Clover is busy, its version and its permission mode.</td></tr>
+        </tbody>
+      </table>
+      <div class="note"><b>A connected app is never treated as you.</b> Its asks always run in Ask first mode, so every risky action shows an Allow card, whatever your own setting. They run no instant commands, start no agents, teach Clover nothing and stay out of your history. <code>clover_look</code> asks you once per app per connection before sharing any window, and never reads password managers, Keychain Access, Passwords, Messages, Mail or System Settings.</div>
+    </section>
     <section id="updates">
       <h2>Updates and uninstall</h2>
       <p>Clover starts at login and updates itself when it’s idle. Turn that off in Settings → About &amp; Updates. Every version bump on <code>main</code> is built by CI and published to <a href="https://github.com/joinhackyard/clover/releases">Releases</a>.</p>
@@ -271,7 +335,7 @@
       <div class="cmd"><code>git clone https://github.com/joinhackyard/clover.git &amp;&amp; cd clover &amp;&amp; ./build.sh</code><button class="copy" data-copy="git clone https://github.com/joinhackyard/clover.git && cd clover && ./build.sh">Copy</button></div>
       <ul>
         <li><code>Clover.swift</code>: the app. Hotkey, wake word, speech, overlay, sounds, gestures, windows.</li>
-        <li><code>clover.py</code>: the brain. Instant commands, the system prompt, helpers for windows, web and screen, and the safety gate.</li>
+        <li><code>clover.py</code>: the brain. Instant commands, the system prompt, helpers for windows, web and screen, the safety gate and the MCP server.</li>
         <li><code>clover_engine.py</code>: Clover’s own model engine for API keys.</li>
         <li><code>ui/</code>: the overlay, setup, Settings, agents and meeting pages, the orb and the sound pack.</li>
       </ul>
