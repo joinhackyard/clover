@@ -2192,6 +2192,17 @@ enum CloverInput {
         }
     }
 }
+// The user reaching for the mouse while Clover's hands work: three or more moves inside a quarter second that travel 48 pt
+// or more (a nudged desk is not a takeover). Deltas, not positions, so a pointer Clover warped back never counts.
+struct TakeoverMoves {
+    static let window: TimeInterval = 0.25, count = 3, travel: CGFloat = 48
+    var moves: [(t: TimeInterval, d: CGFloat)] = []
+    mutating func move(dx: CGFloat, dy: CGFloat, at t: TimeInterval) -> Bool {
+        moves.append((t, hypot(dx, dy))); moves.removeAll { t - $0.t > Self.window }
+        guard moves.count >= Self.count, moves.reduce(0, { $0 + $1.d }) >= Self.travel else { return false }
+        moves = []; return true
+    }
+}
 // Esc twice within a second, from any app, is the kill switch; a single press keeps Esc's usual one-layer job.
 struct EscTaps {
     static let window: TimeInterval = 1.0
@@ -3003,6 +3014,9 @@ final class App: NSObject, WKScriptMessageHandler {
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] e in
             if e.type != .keyDown || e.modifierFlags.contains(.command) { self?.userSwitch = Date() }   // a click or ⌘-Tab: the user is choosing
         }
+        NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .mouseMoved, .leftMouseDragged, .rightMouseDragged]) { [weak self] e in
+            self?.userInput(e)   // only matters while hands act for an ask
+        }
         // The kill switch hears Esc from behind any app (global) and inside Clover's own windows (local); the box's Esc hot key reports too.
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard e.keyCode == 53, !e.isARepeat, !CloverInput.ours(e) else { return }
@@ -3343,8 +3357,12 @@ final class App: NSObject, WKScriptMessageHandler {
         let g = gen; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in if g == gen { close(clear: false) } }
     }
 
+    // While hands act for this ask (a step's start until shortly after its end), the user's own input is a takeover.
+    var handsUntil = Date.distantPast, takeoverMoves = TakeoverMoves()
     func handsStep(_ j: [String: Any]) {
+        if j["phase"] as? String == "end" { if handsUntil > Date() { handsUntil = Date().addingTimeInterval(0.8) }; return }
         guard j["phase"] as? String == "start" else { return }
+        handsUntil = Date().addingTimeInterval(15)   // a step that never reports its end still lets go
         // The step's words come from hands' owner-only file, never the notice; a stale file says nothing.
         let path = Hands.stepFile, info = try? FileManager.default.attributesOfItem(atPath: path)
         if let made = info?[.modificationDate] as? Date, Date().timeIntervalSince(made) < 3, (info?[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
@@ -3352,6 +3370,23 @@ final class App: NSObject, WKScriptMessageHandler {
         if let x = (j["x"] as? NSNumber)?.doubleValue, let y = (j["y"] as? NSNumber)?.doubleValue, x.isFinite, y.isFinite {
             buddy.aim(at: CGPoint(x: x, y: y), stay: min(2.5, max(0.5, (j["wait"] as? NSNumber)?.doubleValue ?? 1) + 0.9))
         }
+    }
+    func userInput(_ e: NSEvent) {
+        guard busy, Date() < handsUntil, !CloverInput.ours(e) else { return }
+        switch e.type {
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
+            guard takeoverMoves.move(dx: e.deltaX, dy: e.deltaY, at: e.timestamp) else { return }
+        case .keyDown: guard e.keyCode != 53 else { return }   // Esc belongs to the kill switch
+        default: break
+        }
+        takeover()
+    }
+    // The user took the mouse or keyboard: stop the running action through the usual cancel path and say why.
+    func takeover() {
+        handsUntil = .distantPast; takeoverMoves = TakeoverMoves()
+        hush(); shush(); CloverInput.releaseHeld()
+        cue("soundStop"); buddy.flash(.waiting); buddy.say("Paused. You took over.")
+        show(); js("stopped", "Paused: you took over. Ask again when you want Clover to carry on."); hide(after: 4)
     }
     var escTaps = EscTaps()
     func escPressed(escape single: Bool = true) {
@@ -8251,6 +8286,9 @@ enum Hands {
     }
     static func cli(_ input: [String]) -> Int32 {
         defer { restoreAccessibility() }
+        defer {   // the step is over: the app stops treating the user's own input as a takeover
+            if announced { DistributedNotificationCenter.default().postNotificationName(.init("clover.hands"), object: #"{"phase":"end"}"#, deliverImmediately: true) }
+        }
         let started = DispatchTime.now().uptimeNanoseconds
         defer {
             if env["CLOVER_HANDS_TIMING"] == "1" {
@@ -8395,6 +8433,7 @@ enum Hands {
         } catch let failure as Failure { print(failure.message); return 1 }
         catch { print("Hands could not finish: \(error.localizedDescription)"); return 1 }
     }
+    static var announced = false
     static var stepFile: String { (Prefs.path as NSString).deletingLastPathComponent + "/hands-step" }
     static func writeStep(_ words: String) {
         let path = stepFile
@@ -8419,7 +8458,7 @@ enum Hands {
             info["x"] = spot.x; info["y"] = spot.y; info["wait"] = wait
         }
         guard let data = try? JSONSerialization.data(withJSONObject: info), let text = String(data: data, encoding: .utf8) else { return }
-        DistributedNotificationCenter.default().postNotificationName(.init("clover.hands"), object: text, deliverImmediately: true)
+        DistributedNotificationCenter.default().postNotificationName(.init("clover.hands"), object: text, deliverImmediately: true); announced = true
         if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
     }
     static func selftest() {
