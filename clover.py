@@ -711,6 +711,7 @@ def submits(chord):
     base, mods = parts[-1], parts[:-1]
     if base in SUBMIT_KEYS or base in ('m', 'j') and {'ctrl', 'control', '⌃', '^'} & set(mods): return True
     if any(m not in KEY_MODIFIERS for m in mods): return True
+    if {'ctrl', 'control', '⌃', '^'} & set(mods): return True   # any Control chord can end a line in a terminal (⌃O, ⌃X, …)
     return not (base in KEY_NAMES or len(base) == 1 and base not in ('\n', '\r'))
 
 
@@ -793,6 +794,8 @@ def download_and_run(text, depth=0):
             nested = [download_and_run(a, depth + 1) for a in code]   # sh -c "…", osascript 'do shell script "…"', "$(curl …)"
             if 'block' in nested: return 'block'
             code_fetch = any(_FETCH_WORD.search(a) for a in code)
+            if seen_fetch and not is_fetch and (is_interp or any(a != '.' and INTERPRETERS.fullmatch(_word(a)) for a in words[1:])):
+                return 'block'   # fail closed: after any fetch, no interpreter runs in the same command, whatever its flags or arguments
             if is_interp:
                 interp = True
                 if fetch_at is not None: return 'block'                                       # curl … | (tee x |) sh
