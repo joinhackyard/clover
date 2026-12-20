@@ -21,7 +21,7 @@ python3 -m http.server 8765 --bind 127.0.0.1   # then open http://127.0.0.1:8765
 | Path | What it is |
 |---|---|
 | `Clover.swift` | The app: hotkey, wake word, speech, overlay window, sounds, menu bar, Settings and setup windows |
-| `clover.py` | The brain: instant commands, system prompt, Mac helpers, the safety gate, AI clients |
+| `clover.py` | The brain: instant commands, system prompt, Mac helpers, the safety gate, AI clients, per-app notes and the stdio MCP server (`--mcp`) |
 | `clover_engine.py` | Clover's own model engine for API keys (Claude, OpenAI, Azure, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Ollama, custom) |
 | `ui/` | Overlay, Settings, setup, agents and meeting pages; `orbs.js` is the orb and answer renderer |
 | `scripts/` | Generators for the sound pack, icon and banner |
