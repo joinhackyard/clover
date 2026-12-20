@@ -27,6 +27,7 @@ import shlex
 import platform
 import fcntl
 import atexit, base64, difflib, hashlib, html, json, plistlib, shutil, threading, os, re, select, signal, stat, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import contextlib
 import unicodedata
 import uuid
 import traceback
@@ -885,7 +886,7 @@ def recursive_ask(tokens):
         boundary = max((j for j in range(i) if tokens[j] in (';', '&&', '||', '|')), default=-1)
         head = tokens[boundary + 1:i]
         invoked = not head or re.fullmatch(r'python(?:3(?:\.\d+)?)?|(?:ba|da|z)?sh', os.path.basename(head[-1])) or token == ME and os.path.basename(head[0]) in ('env', 'command', 'nohup', 'exec', 'xargs')
-        if invoked and (i + 1 == len(tokens) or not tokens[i + 1].startswith('--') or tokens[i + 1] in ('--wait', '--plan')): return True
+        if invoked and (i + 1 == len(tokens) or not tokens[i + 1].startswith('--') or tokens[i + 1] in ('--wait', '--plan', '--mcp')): return True
     return False
 
 
@@ -7812,8 +7813,135 @@ def feedback(data):
             'url': 'https://github.com/joinhackyard/clover/issues/new?' + urllib.parse.urlencode({'title': 'Clover feedback', 'body': body})}
 
 
+# MCP server mode: `clover.py --mcp` lets another app's assistant use Clover over stdio (JSON-RPC 2.0, one message per line).
+# Every ask runs as a normal typed ask in its own process, so the safety gate and its Allow cards apply exactly as always.
+MCP_PROTOCOL = '2025-06-18'
+MCP_TOOLS = [
+    {'name': 'clover_ask', 'description': 'Ask Clover to do or answer something on this Mac. Runs through Clover\'s normal pipeline, '
+     'including its safety gate: risky actions wait for the user\'s Allow. Returns Clover\'s answer.',
+     'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string', 'description': 'The request, as the user would say it.'}},
+                     'required': ['text'], 'additionalProperties': False}},
+    {'name': 'clover_look', 'description': 'Read the text of the front window (or of a named app\'s window) on this Mac.',
+     'inputSchema': {'type': 'object', 'properties': {'app': {'type': 'string', 'description': 'App name; the front app when omitted.'}},
+                     'additionalProperties': False}},
+    {'name': 'clover_stop', 'description': 'Stop the ask Clover is running for this connection.',
+     'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}},
+    {'name': 'clover_status', 'description': 'Whether Clover is busy, its version and its permission mode.',
+     'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}},
+]
+
+
+class McpServer:
+    def __init__(self, out=None):
+        self.out, self.lock, self.ask, self.ask_lock = out or sys.stdout, threading.Lock(), None, threading.Lock()
+
+    def send(self, message):
+        with self.lock:
+            self.out.write(json.dumps(message, ensure_ascii=False) + '\n'); self.out.flush()
+
+    def reply(self, ident, result=None, error=None):
+        self.send({'jsonrpc': '2.0', 'id': ident, **({'error': error} if error else {'result': result})})
+
+    def ask_env(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('CLOVER_') or k in ('CLOVER_DIR', 'CLOVER_POSTHOG_KEY', 'CLOVER_APP')}
+        return env   # a fresh typed ask: none of this process's ask, agent or live state
+
+    def run_ask(self, text):
+        text = clean_transcript(' '.join(str(text or '').split()))[:4000]
+        if not text:
+            return 'Say what Clover should do.', True
+        if text.startswith('-'):
+            return 'A request cannot start with "-".', True
+        with self.ask_lock:
+            if self.ask and self.ask.poll() is None:
+                return 'Clover is busy with another ask. Call clover_stop or wait.', True
+            self.ask = subprocess.Popen([sys.executable, ME, text], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        text=True, env=self.ask_env(), start_new_session=True)
+            proc = self.ask
+        try:
+            out, _ = proc.communicate(timeout=600)
+        except subprocess.TimeoutExpired:
+            self.stop(); return 'Clover took too long and stopped this ask.', True
+        answers = [line[2:].replace('\u2028', '\n') for line in out.splitlines() if line.startswith('✓ ')]
+        notes = [line[2:] for line in out.splitlines() if line.startswith('! ') and line[2:] not in ('setup', 'feedback')]
+        if proc.returncode is not None and proc.returncode < 0:
+            return 'Stopped.', True
+        if answers: return '\n'.join(answers), False
+        return ('\n'.join(notes) or 'Clover finished without an answer.'), bool(notes) or bool(proc.returncode)
+
+    def stop(self):
+        with self.ask_lock:
+            proc = self.ask
+        if not proc or proc.poll() is not None:
+            return 'Nothing is running.'
+        try: os.killpg(proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError): pass
+        try: proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError): pass
+        return 'Stopped.'
+
+    def status(self):
+        busy = bool(self.ask and self.ask.poll() is None)
+        return json.dumps({'busy': busy, 'version': APP_VERSION, 'permissionMode': permission_mode(), 'client': client()})
+
+    def call(self, name, args):
+        if name == 'clover_ask':
+            return self.run_ask(args.get('text'))
+        if name == 'clover_look':
+            app = args.get('app') if isinstance(args.get('app'), str) else ''
+            with contextlib.redirect_stdout(sys.stderr):   # stdout carries protocol messages only
+                return str(window_text(app.strip()[:80]))[:TEXT_PAGE * 2], False
+        if name == 'clover_stop':
+            return self.stop(), False
+        if name == 'clover_status':
+            return self.status(), False
+        return f'Unknown tool: {name}', True
+
+    def handle(self, message):
+        if not isinstance(message, dict) or message.get('jsonrpc') != '2.0' or not isinstance(message.get('method'), str):
+            return self.reply(message.get('id') if isinstance(message, dict) else None, error={'code': -32600, 'message': 'Invalid request'})
+        method, ident, params = message['method'], message.get('id'), message.get('params') or {}
+        if 'id' not in message:
+            return   # notifications (initialized, cancelled) need no answer
+        if method == 'initialize':
+            version = params.get('protocolVersion') if isinstance(params.get('protocolVersion'), str) else MCP_PROTOCOL
+            return self.reply(ident, {'protocolVersion': version, 'capabilities': {'tools': {'listChanged': False}},
+                                      'serverInfo': {'name': 'clover', 'version': APP_VERSION},
+                                      'instructions': 'Clover works on this Mac. Risky actions wait for the user\'s Allow; a "no" means do not retry.'})
+        if method == 'ping':
+            return self.reply(ident, {})
+        if method == 'tools/list':
+            return self.reply(ident, {'tools': MCP_TOOLS})
+        if method == 'tools/call':
+            name, args = params.get('name'), params.get('arguments') or {}
+            if not isinstance(name, str) or not isinstance(args, dict):
+                return self.reply(ident, error={'code': -32602, 'message': 'Invalid params'})
+            def work():
+                try: text, failed = self.call(name, args)
+                except Exception as e: text, failed = f'Clover could not finish: {e}', True
+                self.reply(ident, {'content': [{'type': 'text', 'text': text}], 'isError': failed})
+            return threading.Thread(target=work, daemon=True).start()   # clover_stop must answer while an ask runs
+        return self.reply(ident, error={'code': -32601, 'message': f'Method not found: {method}'})
+
+    def serve(self, lines=None):
+        for line in lines if lines is not None else sys.stdin:
+            if not line.strip(): continue
+            try: message = json.loads(line)
+            except ValueError:
+                self.reply(None, error={'code': -32700, 'message': 'Parse error'}); continue
+            for one in message if isinstance(message, list) else [message]:
+                self.handle(one)
+        self.stop()
+
+
 def main():
     args = sys.argv[1:]
+    if args == ['--mcp']:
+        if INNER or os.environ.get('CLOVER_ASK'):   # a tool inside an ask must never start more asks
+            sys.exit(print('--mcp cannot run inside an ask', file=sys.stderr) or 2)
+        return McpServer().serve()
     if len(args) == 8 and args[:2] == ['--telemetry', 'dictation']:
         try: dictation_event(args[2], args[3], args[4] == '1', args[5] == '1', args[6] == '1', args[7])
         except (TypeError, ValueError): pass
