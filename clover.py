@@ -2091,7 +2091,7 @@ def fast(text):
         if os.environ.get('CLOVER_LIVE') == '1': return None
         say('!', 'feedback')
         return 'Review your feedback before opening GitHub.'
-    quick = fast_hands(t)
+    quick = None if compound_utterance(text) else fast_hands(t)
     if quick:
         return quick
     m = re.fullmatch(r'remember how to (.+?)(?: for (?:the )?future)?', t)
@@ -3105,8 +3105,79 @@ def hands_replayable(command):
         return False
 
 
+# Instant keys and scrolls (no AI). A wheel notch is about 120 px, roughly 0.15 of a window.
+NOTCH = 0.15
+BROWSER_APPS = {'safari', 'safari technology preview', 'google chrome', 'google chrome canary', 'chromium', 'arc', 'brave browser',
+                'microsoft edge', 'firefox', 'firefox developer edition', 'opera', 'vivaldi', 'orion', 'zen', 'zen browser', 'dia', 'comet'}
+ANY_KEYS = {'undo': 'cmd+z', 'redo': 'cmd+shift+z', 'next tab': 'ctrl+tab', 'previous tab': 'ctrl+shift+tab', 'last tab': 'ctrl+shift+tab',
+            'zoom in': 'cmd+=', 'zoom out': 'cmd+-', 'zoom reset': 'cmd+0', 'reset zoom': 'cmd+0', 'reset the zoom': 'cmd+0', 'actual size': 'cmd+0'}
+BROWSER_KEYS = {'find': 'cmd+f', 'find on page': 'cmd+f', 'find on this page': 'cmd+f', 'go forward': 'cmd+]', 'reload': 'cmd+r',
+                'reload the page': 'cmd+r', 'reload this page': 'cmd+r', 'refresh': 'cmd+r', 'refresh the page': 'cmd+r', 'refresh this page': 'cmd+r',
+                'new tab': 'cmd+t', 'open a new tab': 'cmd+t', 'open new tab': 'cmd+t'}
+COMPOUND = re.compile(r'\b(and|then|after|with|also)\b')
+
+
+def compound_utterance(text):
+    """Two steps in one breath ("scroll down, then reload", "zoom in. undo"): the AI does it, never a half-done instant reply."""
+    t = re.sub(r',?\s*\b(?:u+h+|u+m+|e+r+m+|h+m+)\b,?', ' ', text.lower())
+    t = re.sub(r'^\W*(?:(?:hey|ok|okay|clover|please)\b\W*)+', '', t).strip(' .!?')
+    return bool(COMPOUND.search(t) or re.search(r'[,;]|[.!?]\s+\S', t))
+
+
+def front_is_browser():
+    app = os.environ.get('CLOVER_FRONT') or osa('tell application "System Events" to get name of first process whose frontmost is true', timeout=2)
+    return (app or '').casefold() in BROWSER_APPS
+
+
+def spoken_count(word, most):
+    """"5", "five" -> 5, capped; None when absent; 0 when not a usable number."""
+    if not word: return None
+    n = int(word) if word.isdigit() else int(NUMS.get(word, 0))
+    return min(n, most) if n > 0 else 0
+
+
+def last_scroll():
+    """The last instant scroll, for 15 s: "again" repeats it, "a little more" goes half as far."""
+    try:
+        with open(os.path.join(DIR, 'last_scroll.json')) as f: row = json.load(f)
+        args = row['args']
+        if time.time() - float(row['at']) <= 15 and isinstance(args, list) and hands_valid(args) and args[0] == 'scroll': return args
+    except (OSError, ValueError, KeyError, TypeError, IndexError): pass
+    return None
+
+
+def save_last_scroll(args):
+    if args[0] != 'scroll' or 'all' in args: return
+    try:
+        os.makedirs(DIR, exist_ok=True)
+        path = os.path.join(DIR, 'last_scroll.json'); tmp = path + f'.{os.getpid()}'
+        with open(tmp, 'w') as f: json.dump({'args': list(args), 'at': time.time()}, f)
+        os.replace(tmp, path)
+    except OSError: pass
+
+
 def hands_command(text):
+    if COMPOUND.search(text): return None
     args = None
+    count = r'(?: (\d+|' + '|'.join(NUMS) + r')(?: (?:times|notches|lines|pages))?)?'
+    m = re.fullmatch(r'scroll (down|up)' + count, text)
+    n = m and spoken_count(m[2], 30)
+    if m and m[2] and n:
+        return ['scroll', m[1], str(max(0.1, round(n * NOTCH, 2)))], None
+    m = re.fullmatch(r'page (down|up)' + count, text)
+    n = m and spoken_count(m[2], 10)
+    if m and m[2] and n:
+        return ['scroll', m[1], str(n)], None
+    if text in ('again', 'do that again', 'scroll again', 'a little more', 'a bit more', 'little more', 'more', 'keep going', 'keep scrolling'):
+        previous = last_scroll()
+        if not previous: return None
+        if 'again' in text or text.startswith('keep'): return previous, None
+        pages = float(previous[2]) if len(previous) > 2 and previous[2] != 'all' else 1.0
+        return ['scroll', previous[1], str(max(0.1, round(pages / 2, 2)))], None
+    if text in ANY_KEYS:
+        return ['press', ANY_KEYS[text]], None
+    if text in BROWSER_KEYS:
+        return (['press', BROWSER_KEYS[text]], None) if front_is_browser() else None
     m = re.fullmatch(r'scroll (down|up)(?: (a bit|to the top|to the bottom))?', text)
     if m:
         if m[2] and m[2].startswith('to the '):
@@ -3160,6 +3231,7 @@ def fast_hands(text):
             return None
         args = ['click', hits[0]['label']]
     result, ok = hands(*args)
+    if ok: save_last_scroll(args)
     return result.splitlines()[0] if ok or 'The user said no.' in result else None
 
 
