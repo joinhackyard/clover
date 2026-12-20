@@ -639,6 +639,46 @@ def runs_path(t):
 
 AUTO_ASKS = ('Delete something?', 'Buy this?')   # Auto mode still asks before these
 AUTO_WORDS = r'(?i)\b(delete|remove|trash|erase|wipe|buy|purchase|pay|payment|checkout|order|bid|transfer|withdraw|donate)\b'
+# The same risky controls in Spanish, French, German, Portuguese, Hindi, Chinese and Japanese, plus passwords and signing in.
+_LATIN_RISK = (r'send|delete|pay|purchase|password|passcode|sign.?in|log.?in|transfer|unsubscribe|'
+               r'enviar|eliminar|borrar|pagar|comprar|contrase[ñn]a|iniciar sesi[óo]n|transferir|cancelar (?:la )?suscripci[óo]n|darse de baja|'
+               r'envoyer|supprimer|payer|acheter|mot de passe|se connecter|connexion|virement|transf[ée]rer|(?:se )?d[ée]sabonner|d[ée]sinscri(?:re|ption)|'
+               r'senden|absenden|l[öo]schen|entfernen|bezahlen|zahlen|kaufen|passwort|kennwort|anmelden|einloggen|[üu]berweis(?:en|ung)|abbestellen|abmelden|'
+               r'excluir|apagar|senha|fazer login|cancelar (?:a )?inscri[çc][ãa]o|descadastrar')
+_SCRIPT_RISK = ('भेजें|भेजना|हटाएं|हटाएँ|मिटाएं|डिलीट|भुगतान|खरीदें|ख़रीदें|पासवर्ड|साइन इन|लॉग इन|ट्रांसफर|स्थानांतरण|सदस्यता रद्द|'
+                '发送|傳送|删除|刪除|支付|付款|购买|購買|密码|密碼|登录|登錄|登入|转账|轉帳|退订|退訂|取消订阅|'
+                '送信|削除|支払|購入|パスワード|ログイン|サインイン|振込|送金|配信停止|購読解除')
+RISKY_TARGET = re.compile(rf'(?i)\b(?:{_LATIN_RISK})\b|{_SCRIPT_RISK}')
+AUTO_TARGET = re.compile(r'(?i)\b(?:eliminar|borrar|pagar|comprar|transferir|supprimer|payer|acheter|virement|transf[ée]rer|l[öo]schen|bezahlen|zahlen|'
+                         r'kaufen|[üu]berweis(?:en|ung)|excluir|apagar)\b|हटाएं|मिटाएं|डिलीट|भुगतान|खरीदें|ट्रांसफर|删除|刪除|支付|付款|购买|購買|转账|轉帳|削除|支払|購入|振込|送金')
+
+
+def risky_target(text):
+    """A control or label that sends, deletes, pays, transfers, unsubscribes or handles a password, in any of Clover's languages."""
+    return bool(RISKY_TARGET.search(text or ''))
+
+
+# Running code fetched from the network (or a decoded blob) is never allowed, in any permission mode.
+_FETCH = r'(?:curl|wget|fetch|aria2c|https?|invoke-webrequest|iwr|invoke-restmethod|irm)\b'
+_INTERP = (r'(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\S+=\S*\s+)*)?(?:\S*/)?'
+           r'(?:(?:ba|z|k|da|c|tc|fi|a)?sh|python[\d.]*|perl|ruby|node|deno|bun|php|lua|osascript|pwsh|powershell|iex|invoke-expression|source)\b')
+FETCH_EXEC = re.compile('(?i)' + '|'.join([
+    _FETCH + r'[^|;&\n]*\|\s*' + _INTERP + r'(?!\s+(?:-\w+\s+)*-[cem]\b)',                           # download | shell (program read from the pipe)
+    _FETCH + r'[^|;&\n]*\|\s*' + _INTERP + r'\s+(?:-\w+\s+)*-[cem]\b[^|&\n]*\b(?:exec|eval|compile|stdin\.read|source)\b',   # … | python -c "exec(stdin)"
+    r'\b(?:base64|openssl\s+(?:base64|enc))\b[^|;&\n]*\s(?:-d|-D|--decode)\b[^|;&\n]*\|\s*' + _INTERP,   # decoded blob | shell
+    r'\b(?:xxd\s+-r|gunzip|zcat)\b[^|;&\n]*\|\s*' + _INTERP,
+    _INTERP + r'\s+(?:-\w+\s+)*[\'"]?(?:<\(|\$\(|`)\s*' + _FETCH,                              # shell <(download), shell -c "$(download)"
+    r'\beval\b\s*[\'"]?(?:\$\(|`)\s*' + _FETCH,
+    r'\b(?:pwsh|powershell)(?:\.exe)?\b[^\n]*\s[-/]e(?:c|nc\w*)?\b',                          # PowerShell -EncodedCommand
+    r'\b(?:iex|invoke-expression)\b[^\n]*\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b',
+    r'\b(?:downloadstring|net\.webclient)\b[^\n]*\|\s*(?:iex|invoke-expression)\b',
+]))
+
+
+def runs_downloaded_code(text):
+    """True when text pipes or substitutes a download, or a decoded blob, into a shell or interpreter."""
+    t = (text or '').replace('\\\n', ' ').replace('\\|', '|').replace('\\"', '"')
+    return bool(FETCH_EXEC.search(t))
 
 
 def permission_mode():
@@ -650,8 +690,8 @@ def permission_mode():
 
 
 def auto_allows(text):
-    """Auto mode: this action goes ahead without a card unless it deletes or buys."""
-    return permission_mode() == 'auto' and not re.search(AUTO_WORDS, text or '')
+    """Auto mode: this action goes ahead without a card unless it deletes or buys, in any of Clover's languages."""
+    return permission_mode() == 'auto' and not re.search(AUTO_WORDS, text or '') and not AUTO_TARGET.search(text or '')
 
 
 def risky(cmd):
@@ -671,7 +711,7 @@ def risky(cmd):
                 and any(map(runs_path, re.findall(r'"((?:/|~|file:)[^"]*)"', part))):
             return 'Run a program?'   # Finder or an app opening a script, program or not-yet-made path
         if 'osascript' in part and re.search(r'\bclick\b|perform action', part, re.I) and (re.search(r'\bclick at\b', part, re.I) or any(
-                re.search(RISKY_LABEL, s) or re.fullmatch(r'(?i)\s*(ok|yes|continue|allow|accept|agree|complete|finish|grant)\s*', s) for s in re.findall(r'"([^"]*)"', part))):
+                re.search(RISKY_LABEL, s) or risky_target(s) or re.fullmatch(r'(?i)\s*(ok|yes|continue|allow|accept|agree|complete|finish|grant)\s*', s) for s in re.findall(r'"([^"]*)"', part))):
             return 'Click this?'   # what --hands asks for too: a blind screen point, or a control that sends, buys, deletes or confirms
         if 'osascript' in part and re.search(r'(keystroke\s+(return|enter|"[qwd]")|key code\s+(36|76|51|117|12|13|2|53))\s+using\s+(\{[^}]*)?command down', part, re.I):
             return 'Press this key?'   # ⌘Return sends, ⌘Delete deletes, ⌘Q/⌘W close without asking
@@ -819,6 +859,8 @@ def gate():
         decision(False, 'This tool is disabled by Clover.')
         return
     cmd = inp.get('command', '')
+    if runs_downloaded_code(cmd):
+        decision(False, 'Clover always blocks running code downloaded from the internet.'); return
     try: tokens = shell_tokens(cmd)
     except ValueError:
         decision(False, 'The command has incomplete quoting. Please correct it and try again.'); return
@@ -2704,7 +2746,7 @@ def web(cmd, n='', text='', app=None, fresh=False, want='', page=None):
                 c = json.loads(js('name'))
             except ValueError:
                 return 'No such control. Read the page again.'
-            if (c.get('submit') or re.search(RISKY_CLICK, c['what'], re.I) and pref('safe', True)) and not auto_allows(c['what']):
+            if (c.get('submit') or (re.search(RISKY_CLICK, c['what'], re.I) or risky_target(c['what'])) and pref('safe', True)) and not auto_allows(c['what']):
                 if not os.environ.get('CLOVER_ASK'):   # a saved shortcut has no Allow card: never click these blind
                     return 'This click needs the user\'s confirmation. Ask through Clover, not a shortcut.'
                 if not task_allowed('web click'):
@@ -2953,6 +2995,8 @@ def hands(*args):
             if 'Accessibility' in r.stdout: return need('accessibility', 'To click and type in apps for this task.'), False
             if r.returncode or 'Accessibility' in r.stdout:
                 return r.stdout.strip() or 'Could not read the front app. Run see "<app>" for the app you mean.', False
+        if args[0] in ('type', 'type-after') and runs_downloaded_code(' '.join(args[2:])):
+            return 'Clover always blocks typing a command that runs code downloaded from the internet.', False
         denied = []
         def authorize(check):
             if check.get('args') != list(args) or not isinstance(check.get('labels'), list) or not isinstance(check.get('pid'), int):
@@ -2968,7 +3012,8 @@ def hands(*args):
                 if not (re.search(r'\b(type|enter|fill|paste)\b', request, re.I) and re.search(r'\b(password|passcode|pin|secret|secure|verification|one.time|otp|card|cvv|ssn|token|account|routing)\b', request, re.I)) or re.search(r"\b(don.t|do not|never)\s+(type|enter|fill|paste)\b", request, re.I):
                     denied.append('Secure field: the user must explicitly request typing into it.')
                     return False
-            if check.get('risky') and pref('safe', True) and not task_allowed('hands ' + args[0]) and not auto_allows(' '.join(labels)):
+            risky_label = check.get('risky') or args[0] in ('click', 'type', 'type-after', 'drag') and any(risky_target(str(x)) for x in labels)
+            if risky_label and pref('safe', True) and not task_allowed('hands ' + args[0]) and not auto_allows(' '.join(map(str, labels))):
                 what = ' → '.join(labels) or args[0]
                 if not os.environ.get('CLOVER_ASK'):
                     denied.append(f'Safe mode: {args[0]} "{what}" needs the user’s Allow card.')
@@ -3227,7 +3272,7 @@ def fast_hands(text):
         return None
     if target:
         hits = [n for n in m.get('nodes', []) if plain(n['label']) == target]
-        if len(hits) != 1 or re.search(HANDS_RISK, hits[0]['label'], re.I):
+        if len(hits) != 1 or re.search(HANDS_RISK, hits[0]['label'], re.I) or risky_target(hits[0]['label']):
             return None
         args = ['click', hits[0]['label']]
     result, ok = hands(*args)
