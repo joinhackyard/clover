@@ -90,8 +90,9 @@ class McpServerTests(unittest.TestCase):
         self.assertIn('The user said no.', replies[0]['result']['content'][0]['text'])
 
     def test_look_stop_and_status(self):
-        with patch.object(clover, 'window_text', return_value='App: Notes\nShopping list') as read, \
-             patch.object(clover, 'osa', return_value='button returned:Allow, gave up:false'):
+        dialogs = []
+        osa, running = self.fake_mac(dialogs)
+        with patch.object(clover, 'window_text', return_value='App: Notes\nShopping list') as read, osa, running:
             _, replies = self.serve({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'clover_look', 'arguments': {'app': 'Notes'}}},
                                     {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'clover_stop', 'arguments': {}}},
                                     {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'clover_status', 'arguments': {}}},
@@ -103,30 +104,59 @@ class McpServerTests(unittest.TestCase):
         self.assertFalse(json.loads(by_id[3]['result']['content'][0]['text'])['busy'])
         self.assertEqual(by_id[4]['result'], {})
 
+    APPS = {'Notes': 'com.apple.Notes', 'Safari': 'com.apple.Safari', '1Password 8': 'com.1password.1password', 'Bitwarden': 'com.bitwarden.desktop',
+            'Keychain Access': 'com.apple.keychainaccess', 'Passwords': 'com.apple.Passwords', 'Messages': 'com.apple.MobileSMS',
+            'Mail': 'com.apple.mail', 'System Settings': 'com.apple.systempreferences', 'My Vault': 'com.agilebits.onepassword7'}
+
+    def fake_mac(self, dialogs, answer='button returned:Allow, gave up:false'):
+        names = {'notes': 'Notes', 'safari': 'Safari', '1password': '1Password 8', 'bitwarden': 'Bitwarden', 'keychain access': 'Keychain Access',
+                 'passwords': 'Passwords', 'messages': 'Messages', 'mail': 'Mail', 'system settings': 'System Settings', 'my vault': 'My Vault'}
+        def osa(script, *args, **k):
+            if 'bundle identifier' in script: return self.APPS.get(args[0], '')
+            dialogs.append(script); return answer
+        return patch.object(clover, 'osa', side_effect=osa), patch.object(clover, 'running_app', side_effect=lambda n: names.get(n.casefold(), ''))
+
     def test_look_needs_the_users_allow_once_per_app_and_never_reads_private_apps(self):
         server = clover.McpServer(io.StringIO())
         server.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'clientInfo': {'name': 'Editor "X"'}}})
         dialogs = []
-        def dialog(script, *a, **k):
-            dialogs.append(script); return 'button returned:Allow, gave up:false'
-        with patch.dict(os.environ, {'CLOVER_FRONT': 'Notes'}), patch.object(clover, 'osa', side_effect=dialog), \
-             patch.object(clover, 'window_text', return_value='Shopping list') as read:
+        osa, running = self.fake_mac(dialogs)
+        with patch.dict(os.environ, {'CLOVER_FRONT': 'Notes'}), osa, running, patch.object(clover, 'window_text', return_value='Shopping list') as read:
             self.assertEqual(server.look(''), ('Shopping list', False))   # the front window by default
-            self.assertEqual(server.look('notes'), ('Shopping list', False))
-            self.assertEqual(len(dialogs), 1); self.assertIn("Editor 'X'", dialogs[0]); self.assertIn('Notes', dialogs[0])
-            for app in ('1Password', 'Keychain Access', 'Passwords', 'Messages', 'Mail', 'System Settings', 'Bitwarden'):
+            self.assertEqual(server.look('notes'), ('Shopping list', False))   # resolved to the running app: same bundle, no second card
+            self.assertEqual(len(dialogs), 1)
+            self.assertIn('Notes (com.apple.Notes)', dialogs[0]); self.assertIn("Editor 'X'", dialogs[0]); self.assertIn('not verified', dialogs[0])
+            for app in ('1Password', 'Keychain Access', 'Passwords', 'Messages', 'Mail', 'System Settings', 'Bitwarden', 'My Vault'):
                 text, failed = server.look(app)
-                self.assertTrue(failed); self.assertIn('never shares', text)
+                self.assertTrue(failed, app); self.assertIn('never shares', text)   # by bundle id: a renamed vault app too
             self.assertEqual(len(dialogs), 1)
             with patch.dict(os.environ, {'CLOVER_FRONT': 'Messages'}):
                 self.assertTrue(server.look('')[1])
-        read.assert_called_with('notes')
+            text, failed = server.look('Nonexistent')
+            self.assertTrue(failed); self.assertIn('not running', text)
+        read.assert_called_with('Notes')   # the resolved name, never the client's text
         self.assertEqual(read.call_count, 2)
-        with patch.object(clover, 'osa', return_value=''), patch.object(clover, 'window_text') as read:   # Don't Allow, or no answer
-            text, failed = server.look('Safari')
-        self.assertTrue(failed); read.assert_not_called()
-        with patch.object(clover, 'osa', return_value='button returned:Allow, gave up:true'), patch.object(clover, 'window_text') as read:
-            self.assertTrue(server.look('Safari')[1]); read.assert_not_called()
+        for answer in ('', 'button returned:Allow, gave up:true'):   # Don't Allow, or no answer
+            dialogs = []
+            osa, running = self.fake_mac(dialogs, answer)
+            with osa, running, patch.object(clover, 'window_text') as read:
+                self.assertTrue(server.look('Safari')[1])
+            read.assert_not_called(); self.assertEqual(len(dialogs), 1)
+
+    def test_no_remembered_approval_or_setup_shortcut_for_connected_app_asks(self):
+        with patch.dict(os.environ, {'CLOVER_SOURCE': 'mcp', 'CLOVER_ASK': str(self.root), 'CLOVER_AGENT': 'a' * 32}), patch.object(clover, 'pref', REAL_PREF), \
+             patch.object(clover, 'PREFS', str(self.root / 'settings.json')), patch.object(clover, 'agent_gate_dir', return_value=str(self.root)):
+            (self.root / 'settings.json').write_text(json.dumps({'fixSetup': True, 'pageJS': True, 'agentUserTools': True}))
+            (self.root / 'allow-task').write_text(json.dumps(['hands click', 'web click']))
+            self.assertFalse(clover.task_allowed('hands click'))
+            clover.allow_for_task('hands type')
+            self.assertEqual(json.loads((self.root / 'allow-task').read_text()), ['hands click', 'web click'])
+            for key in ('fixSetup', 'pageJS', 'agentUserTools'):
+                self.assertFalse(clover.pref(key, True), key)
+            cards = []
+            with patch.object(clover, 'ask_user', side_effect=lambda card, secs: cards.append(card) or 'y'), patch.object(clover, 'osa', return_value='on'):
+                clover.allow_page_js('Google Chrome', ask=True)
+            self.assertEqual([c.get('need') for c in cards], ['page-js'])   # asked, and the answer is not saved as a setting
 
     def test_an_mcp_ask_is_never_the_users_own_words(self):
         with patch.dict(os.environ, {'CLOVER_SOURCE': 'mcp', 'CLOVER_ASK': str(self.root)}), patch.object(clover, 'pref', REAL_PREF), \

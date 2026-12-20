@@ -405,7 +405,8 @@ def mcp_ask():
     return os.environ.get('CLOVER_SOURCE') == 'mcp'
 
 
-MCP_PREFS = {'safe': True, 'permissionMode': 'ask', 'learn': False, 'instant': False, 'saveChats': False, 'learnMe': False}
+MCP_PREFS = {'safe': True, 'permissionMode': 'ask', 'learn': False, 'instant': False, 'saveChats': False, 'learnMe': False,
+             'fixSetup': False, 'pageJS': False, 'agentUserTools': False}   # every setting that would skip a card fails closed
 
 
 def pref(key, default):
@@ -2979,7 +2980,7 @@ def allow_page_js(app, ask=False):
         if not os.environ.get('CLOVER_ASK') or ask_user({'need': 'page-js', 'app': app, 'q': f'I can turn on page reading in {app} for you',
                                                           'cmd': 'View > Developer > Allow JavaScript from Apple Events, kept on.'}, 60) != 'y':
             return False
-        if not os.environ.get('CLOVER_AGENT'): ask_user({'set': 'pageJS', 'value': True}, 5)   # an agent's chip sets it on Allow
+        if not os.environ.get('CLOVER_AGENT') and not mcp_ask(): ask_user({'set': 'pageJS', 'value': True}, 5)   # an agent's chip sets it on Allow
     # shortcut: English menu names only; a translated Chrome needs the item found by position
     return osa('on run argv\ntell application "System Events" to tell process (item 1 of argv)\n'
                'set m to menu item "Allow JavaScript from Apple Events" of menu 1 of menu item "Developer" of menu 1 of menu bar item "View" of menu bar 1\n'
@@ -4605,13 +4606,14 @@ def action_kind(tool, inp):
 
 
 def task_allowed(kind):
+    if mcp_ask(): return False   # a connected app's ask never reuses an approval: each action asks
     try:
         with open(os.path.join(agent_gate_dir(os.environ['CLOVER_ASK']), 'allow-task')) as f: return bool(kind) and kind in json.load(f)
     except (KeyError, OSError, ValueError, TypeError): return False
 
 
 def allow_for_task(kind):
-    if not kind or task_allowed(kind): return
+    if mcp_ask() or not kind or task_allowed(kind): return
     path = os.path.join(agent_gate_dir(os.environ['CLOVER_ASK']), 'allow-task')
     try:
         with open(path) as f: kinds = json.load(f)
@@ -7849,6 +7851,17 @@ def feedback(data):
 # MCP server mode: `clover.py --mcp` lets another app's assistant use Clover over stdio (JSON-RPC 2.0, one message per line).
 # Every ask runs as a normal typed ask in its own process, so the safety gate and its Allow cards apply exactly as always.
 MCP_PROTOCOL = '2025-06-18'
+MCP_PRIVATE_IDS = ('com.1password', 'com.agilebits', 'com.bitwarden', 'com.lastpass', 'com.dashlane', 'me.proton.pass', 'ch.protonmail.pass',
+                   'com.nordpass', 'com.roboform', 'org.keepassxc', 'com.markmcguill.strongbox', 'com.authy', 'com.apple.keychainaccess',
+                   'com.apple.passwords', 'com.apple.mobilesms', 'com.apple.mail', 'com.apple.systempreferences', 'com.apple.settings',
+                   'com.apple.preferences', 'com.apple.securityagent')
+
+
+def private_app(bundle):
+    b = (bundle or '').casefold()
+    return any(b == i or b.startswith(i + '.') for i in MCP_PRIVATE_IDS)
+
+
 MCP_PRIVATE_APPS = {'1password', '1password 7', '1password 8', 'bitwarden', 'keychain access', 'passwords', 'messages', 'mail',
                     'system settings', 'system preferences', 'lastpass', 'dashlane', 'keeper password manager', 'enpass', 'proton pass',
                     'nordpass', 'roboform', 'keepassxc', 'strongbox', 'secrets', 'authy', 'authenticator'}
@@ -7873,25 +7886,34 @@ class McpServer:
         self.out, self.lock, self.ask, self.ask_lock = out or sys.stdout, threading.Lock(), None, threading.Lock()
         self.client, self.readable = 'another app', set()   # apps the user let this connection read, this session only
 
-    def consent(self, app):
-        """The user's Allow, once per app per connection, before another app reads a window."""
-        if app.casefold() in self.readable: return True
-        who, name = self.client.replace('"', "'")[:60], app.replace('"', "'")[:60]
-        answer = osa(f'display dialog "Let {who} read the text in {name}?" with title "Clover" buttons {{"Don’t Allow", "Allow"}} '
-                     f'default button 1 cancel button 1 giving up after 60', timeout=70)
+    def consent(self, name, bundle):
+        """The user's Allow, once per app (by bundle id) per connection, before another app reads a window."""
+        if bundle in self.readable: return True
+        who, shown = self.client.replace('"', "'").replace('\\', '')[:60], name.replace('"', "'").replace('\\', '')[:60]
+        answer = osa(f'display dialog "A connected app wants to read the text in {shown} ({bundle}).\n\nIt calls itself “{who}” (not verified)." '
+                     f'with title "Clover" buttons {{"Don’t Allow", "Allow"}} default button 1 cancel button 1 giving up after 60', timeout=70)
         ok = 'button returned:Allow' in answer and 'gave up:true' not in answer
-        if ok: self.readable.add(app.casefold())
+        if ok: self.readable.add(bundle)
         return ok
 
+    def look_target(self, requested):
+        """(running app name, bundle id) for the app asked for, or the front app; None when it is not running."""
+        requested = ' '.join(str(requested or '').split())[:80]
+        name = running_app(requested) if requested else (os.environ.get('CLOVER_FRONT') or front()[0])
+        if not name: return None
+        bundle = osa('on run argv\ntell application "System Events" to get bundle identifier of first process whose name is (item 1 of argv)\nend run', name, timeout=3)
+        return (name, bundle) if re.fullmatch(r'[A-Za-z0-9][\w.-]{2,200}', bundle or '') else None
+
     def look(self, app):
-        app = ' '.join(str(app or '').split())[:80] or os.environ.get('CLOVER_FRONT') or front()[0]
-        if not app: return 'No front window.', True
-        if app.casefold().removesuffix('.app') in MCP_PRIVATE_APPS:
-            return f'Clover never shares {app} with other apps.', True
-        if not self.consent(app):
-            return f'The user did not allow reading {app}.', True
+        target = self.look_target(app)
+        if not target: return 'That app is not running.' if app else 'No front window.', True
+        name, bundle = target
+        if private_app(bundle) or name.casefold().removesuffix('.app') in MCP_PRIVATE_APPS:
+            return f'Clover never shares {name} with other apps.', True
+        if not self.consent(name, bundle):
+            return f'The user did not allow reading {name}.', True
         with contextlib.redirect_stdout(sys.stderr):   # stdout carries protocol messages only
-            return str(window_text(app))[:TEXT_PAGE * 2], False
+            return str(window_text(name))[:TEXT_PAGE * 2], False
 
     def send(self, message):
         with self.lock:
