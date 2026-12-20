@@ -2114,8 +2114,7 @@ final class BuddyBubble {
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.ignoresMouseEvents = true   // click-through
         panel.level = .statusBar; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
-        // Kept out of screen captures; on releases where a hidden window draws blank, the house rule keeps it visible instead.
-        panel.sharingType = sharingType(hidden: true, majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+        applySharing(panel)   // out of screen captures like every Clover window (sharingType none where macOS draws it correctly)
         panel.contentView = view
     }
     func say(_ words: String, beside buddy: CGRect) {
@@ -2151,7 +2150,6 @@ final class BuddyBubble {
         let screen = (NSScreen.screens.first { $0.frame.contains(CGPoint(x: buddy.midX, y: buddy.midY)) } ?? NSScreen.main)?.frame ?? .zero
         panel.setFrame(BubbleText.frame(size ?? panel.frame.size, beside: buddy, in: screen), display: true)
     }
-    func hide() { typing?.invalidate(); fade?.cancel(); panel.orderOut(nil) }
 }
 extension Buddy {
     // A short status line beside the buddy (four lines at most); follows it until it fades.

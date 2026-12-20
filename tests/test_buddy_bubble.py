@@ -31,7 +31,7 @@ print("ok")
         bubble = SWIFT[SWIFT.index('final class BuddyBubble {'):SWIFT.index('extension Buddy {')]
         self.assertIn('panel.ignoresMouseEvents = true', bubble)
         self.assertIn('.canJoinAllSpaces', bubble)
-        self.assertIn('sharingType(hidden: true', bubble)
+        self.assertIn('applySharing(panel)', bubble)
         app = SWIFT[SWIFT.index('final class App: NSObject'):SWIFT.index('// MARK: - Agent panels')]
         step = app.split('    func handsStep(', 1)[1].split('\n    }\n', 1)[0]
         self.assertIn('Hands.stepFile', step)   # the words come from the private file, not the notification
