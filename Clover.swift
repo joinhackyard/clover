@@ -1777,7 +1777,23 @@ struct Spring {
     }
     func settled(at target: CGFloat) -> Bool { abs(value - target) < 0.25 && abs(velocity) < 2 }
 }
-enum BuddyMood: Equatable { case idle, listening, thinking, speaking, guiding }
+enum BuddyMood: Equatable { case idle, listening, thinking, speaking, guiding, done, error, waiting }
+// How a finished or paused moment looks: a small badge in the corner and its colour. Outcomes fade back to idle on their own.
+enum BuddyOutcome {
+    static let lasts: TimeInterval = 4
+    static func badge(_ m: BuddyMood) -> (r: CGFloat, g: CGFloat, b: CGFloat)? {
+        switch m {
+        case .done: return (0.2, 0.7, 0.36)
+        case .error: return (0.86, 0.24, 0.2)
+        case .waiting: return (0.95, 0.65, 0.12)
+        default: return nil
+        }
+    }
+    // A brief side-to-side shake for an error: a few swings that die away within 0.45 s.
+    static func shake(_ since: CGFloat) -> CGFloat { since >= 0.45 || since < 0 ? 0 : sin(since * 42) * 3 * (1 - since / 0.45) }
+    // An idle buddy that has been still a while breathes, slowly.
+    static func breathes(_ m: BuddyMood, stillFor: TimeInterval, reduceMotion: Bool) -> Bool { m == .idle && stillFor >= 2 && !reduceMotion }
+}
 enum BuddyPlace {
     static let size: CGFloat = 34
     static let offset = CGPoint(x: 16, y: -18)   // below and right of the arrow's tip, so it never covers what you point at
@@ -1839,6 +1855,20 @@ final class BuddyWakeView: NSView {
 }
 final class BuddyView: NSView {
     var mood = BuddyMood.idle, blink: CGFloat = 0, spin: CGFloat = 0, talk: CGFloat = 0, look = CGPoint.zero, breathe: CGFloat = 0, tilt: CGFloat = 0
+    var since: CGFloat = 0   // seconds in this mood: drives the done burst and the error shake
+    var breathing = false
+    // Idle and still: a slow 4% swell run by Core Animation, so the display link can sleep.
+    func breathe(_ on: Bool) {
+        guard on != breathing else { return }
+        breathing = on; wantsLayer = true
+        guard let layer else { return }
+        if !on { layer.removeAnimation(forKey: "breathe"); return }
+        let c = CGPoint(x: bounds.midX, y: bounds.midY), a = CABasicAnimation(keyPath: "transform")
+        var grow = CATransform3DMakeTranslation(c.x, c.y, 0); grow = CATransform3DScale(grow, 1.04, 1.04, 1); grow = CATransform3DTranslate(grow, -c.x, -c.y, 0)
+        a.fromValue = CATransform3DIdentity; a.toValue = grow; a.duration = 1.8; a.autoreverses = true; a.repeatCount = .infinity
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(a, forKey: "breathe")
+    }
     override var isFlipped: Bool { false }
     // One heart-shaped leaf, its point at the origin and its lobes out along +x.
     static func leaf(_ l: CGFloat, _ w: CGFloat) -> NSBezierPath {
@@ -1856,6 +1886,11 @@ final class BuddyView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let c = CGPoint(x: bounds.midX, y: bounds.midY), r = bounds.width * 0.2
         if tilt != 0 { ctx.translateBy(x: c.x, y: c.y); ctx.rotate(by: tilt); ctx.translateBy(x: -c.x, y: -c.y) }   // leaning into a flight
+        if mood == .error { ctx.translateBy(x: BuddyOutcome.shake(since), y: 0) }
+        if mood == .done && since < 0.6 {   // a ring bursts out once when the job is done
+            let k = since / 0.6, ring = NSBezierPath(ovalIn: bounds.insetBy(dx: bounds.width * 0.3 * (1 - k) + 1, dy: bounds.width * 0.3 * (1 - k) + 1))
+            ring.lineWidth = 2; NSColor(calibratedRed: 0.2, green: 0.7, blue: 0.36, alpha: 0.7 * (1 - k)).setStroke(); ring.stroke()
+        }
         let light = NSColor(calibratedRed: 0.42, green: 0.82, blue: 0.56, alpha: 1), deep = NSColor(calibratedRed: 0.11, green: 0.55, blue: 0.35, alpha: 1)
         let rim = NSColor(calibratedRed: 0.05, green: 0.36, blue: 0.22, alpha: 1)
         if mood == .listening {   // a ring that breathes out from it: the mic is open
@@ -1881,7 +1916,7 @@ final class BuddyView: NSView {
         ctx.endTransparencyLayer(); ctx.restoreGState()
         // The face: eyes that blink and look where it is going; ^ ^ and rosy cheeks when it is pleased to help.
         let ink = NSColor(calibratedRed: 0.06, green: 0.18, blue: 0.11, alpha: 1), eye = r * 0.2, gap = r * 0.42
-        let face = CGPoint(x: c.x + look.x * r * 0.18, y: c.y + look.y * r * 0.18 + r * 0.1), happy = mood == .speaking || mood == .guiding
+        let face = CGPoint(x: c.x + look.x * r * 0.18, y: c.y + look.y * r * 0.18 + r * 0.1), happy = mood == .speaking || mood == .guiding || mood == .done
         if happy || mood == .listening {
             NSColor(calibratedRed: 1, green: 0.5, blue: 0.62, alpha: 0.7).setFill()
             for side in [-1.0, 1.0] as [CGFloat] { NSBezierPath(ovalIn: CGRect(x: face.x + side * gap * 1.55 - r * 0.2, y: face.y - r * 0.42, width: r * 0.4, height: r * 0.24)).fill() }
@@ -1903,12 +1938,26 @@ final class BuddyView: NSView {
         if mood == .speaking {   // a little mouth that opens and closes with the words
             let w = r * 0.22, open = r * (0.1 + 0.22 * talk)
             ink.setFill(); NSBezierPath(ovalIn: CGRect(x: face.x - w, y: my - open, width: 2 * w, height: open + r * 0.06)).fill()
+        } else if mood == .error {   // a small flat mouth: something went wrong
+            m.move(to: CGPoint(x: face.x - r * 0.16, y: my - r * 0.04)); m.line(to: CGPoint(x: face.x + r * 0.16, y: my - r * 0.04)); m.stroke()
         } else if mood == .thinking {   // a small sideways o while it works
             NSBezierPath(ovalIn: CGRect(x: face.x + r * 0.05, y: my - r * 0.08, width: r * 0.18, height: r * 0.18)).stroke()
         } else {   // a soft smile
             let w = r * 0.2
             m.move(to: CGPoint(x: face.x - w, y: my)); m.curve(to: CGPoint(x: face.x + w, y: my), controlPoint1: CGPoint(x: face.x - w * 0.5, y: my - w * 0.8), controlPoint2: CGPoint(x: face.x + w * 0.5, y: my - w * 0.8))
             m.stroke()
+        }
+        if let tint = BuddyOutcome.badge(mood) {   // the outcome's badge in the top-right corner: ✓, ! or pause bars
+            let b = bounds.width * 0.32, box = CGRect(x: bounds.maxX - b - 1, y: bounds.maxY - b - 1, width: b, height: b)
+            NSColor(calibratedRed: tint.r, green: tint.g, blue: tint.b, alpha: 1).setFill(); NSBezierPath(ovalIn: box).fill()
+            NSColor.white.setStroke(); NSColor.white.setFill()
+            let g = NSBezierPath(); g.lineWidth = 1.6; g.lineCapStyle = .round; g.lineJoinStyle = .round
+            let P = { (x: CGFloat, y: CGFloat) in CGPoint(x: box.minX + x * b, y: box.minY + y * b) }
+            switch mood {
+            case .done: g.move(to: P(0.27, 0.52)); g.line(to: P(0.44, 0.34)); g.line(to: P(0.74, 0.68)); g.stroke()
+            case .error: g.move(to: P(0.5, 0.74)); g.line(to: P(0.5, 0.45)); g.stroke(); NSBezierPath(ovalIn: CGRect(origin: P(0.42, 0.2), size: CGSize(width: b * 0.16, height: b * 0.16))).fill()
+            default: for x in [0.36, 0.64] as [CGFloat] { NSBezierPath(roundedRect: CGRect(origin: P(x - 0.07, 0.28), size: CGSize(width: b * 0.14, height: b * 0.44)), xRadius: 1, yRadius: 1).fill() }
+            }
         }
     }
 }
@@ -1923,6 +1972,12 @@ final class Buddy: NSObject {
     var flight: BuddyFlight?, flightStart: CFTimeInterval = 0, landed: CGPoint?, hold: (spot: CGPoint, until: Date)?
     let wake = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false), wakeView = BuddyWakeView()
     var lastDot: CFTimeInterval = 0, rippleStart: CFTimeInterval = 0
+    var outcome: (mood: BuddyMood, until: Date)?, moodSince: CFTimeInterval = 0
+    // Show how something ended (done, error) for a few seconds; it goes back to idle by itself.
+    func flash(_ m: BuddyMood) {
+        guard enabled else { return }
+        outcome = (m, Date().addingTimeInterval(BuddyOutcome.lasts)); check()
+    }
     var enabled: Bool { Prefs.bool("buddy") && !Prefs.bool("paused") }
     override init() {
         super.init()
@@ -1946,7 +2001,8 @@ final class Buddy: NSObject {
     }
     func goal() -> (CGPoint, BuddyMood) { let g = goalAimed(); return (g.0, g.1) }
     func goalAimed() -> (CGPoint, BuddyMood, Bool) {
-        let (m, target) = mood(), mouse = NSEvent.mouseLocation
+        var (m, target) = mood(); let mouse = NSEvent.mouseLocation
+        if let o = outcome { if Date() >= o.until { outcome = nil } else if m == .idle { m = o.mood } }
         var spot = target
         if spot == nil, let h = hold { if Date() < h.until { spot = CGRect(origin: h.spot, size: .zero) } else { hold = nil } }
         if let spot, let top = NSScreen.screens.first?.frame.maxY {
@@ -1963,6 +2019,7 @@ final class Buddy: NSObject {
         let (g, m) = goal()
         // Resting, it fades back so it never nags; anything happening brings it forward again.
         let alpha: CGFloat = m != .idle || Date().timeIntervalSince(movedAt) < 4 ? 0.95 : 0.4
+        view.breathe(BuddyOutcome.breathes(m, stillFor: Date().timeIntervalSince(movedAt), reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) && flight == nil)
         if abs(panel.alphaValue - alpha) > 0.01 { NSAnimationContext.runAnimationGroup { $0.duration = alpha > panel.alphaValue ? 0.15 : 0.6; panel.animator().alphaValue = alpha } }
         if link?.isPaused == true, m != .idle || !x.settled(at: g.x) || !y.settled(at: g.y) || Date() >= nextBlink || view.mood != m || flight != nil || wakeView.ripple != nil { last = 0; link?.isPaused = false }
     }
@@ -2015,6 +2072,8 @@ final class Buddy: NSObject {
         else { view.spin = view.spin.truncatingRemainder(dividingBy: .pi / 2) * max(0, 1 - dt * 8); if abs(view.spin) < 0.002 { view.spin = 0 } }   // four leaves look the same every quarter turn
         view.talk = m == .speaking ? (sin(t * 14) + 1) / 2 : 0
         view.breathe = m == .listening && !still ? (sin(t * 2 * .pi * 1.1) + 1) / 2 : 0
+        if m != view.mood { moodSince = now }
+        view.since = CGFloat(now - moodSince)
         view.mood = m
         place(); view.needsDisplay = true
         let resting = x.settled(at: g.x) && y.settled(at: g.y) && scale.settled(at: targetScale) && view.blink == 0 && m == .idle && view.spin == 0 && flight == nil && wakeView.ripple == nil
@@ -2748,6 +2807,7 @@ final class App: NSObject, WKScriptMessageHandler {
             if drawing.active, let spot = drawing.hit ?? drawing.focus { return (.guiding, spot) }
             if engine.isRunning { return (.listening, nil) }
             if voice?.isRunning == true || drawing.voice?.isRunning == true { return (.speaking, nil) }
+            if busy && !askFile.isEmpty { return (.waiting, nil) }   // an approval or choice card is waiting on the user
             return (busy ? .thinking : .idle, nil)
         }
         cfg.userContentController.add(self, name: "h")
@@ -4239,6 +4299,7 @@ final class App: NSObject, WKScriptMessageHandler {
                 self.busy = false; self.agentMoveFile = ""; self.guardUntil = Date().addingTimeInterval(2); self.proc = nil; self.mini.finish(); self.js("finished")   // Spotify jumps ~0.5 s after play returns
                 self.lastDone = Date(); self.followUp = self.handsFree
                 if !self.answer.isEmpty { self.cue("soundDone") }
+                if p.terminationReason == .exit && p.terminationStatus == 0 { if !self.answer.isEmpty { self.buddy.flash(.done) } } else { self.buddy.flash(.error) }
                 self.followUpSoon()
                 if !self.showAgent.isEmpty { agentsUI.show(self.showAgent); self.showAgent = "" }
                 Apps.q.async { Apps.sync() }
