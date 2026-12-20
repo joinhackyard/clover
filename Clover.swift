@@ -1945,6 +1945,39 @@ final class Buddy: NSObject {
 }
 // MARK: end Buddy
 
+// Every event Clover's hands post (clicks, keys, scrolls, drags) carries this mark in eventSourceUserData, so watching
+// the user's own input can tell Clover's events apart: the kill switch never fires on a scripted Esc, a takeover never on Clover's click.
+// Hands' posting sites spell the value out (0x436C_6F76) so each sliced helper still builds on its own.
+enum CloverInput {
+    static let tag: Int64 = 0x436C_6F76   // "Clov"
+    @discardableResult static func mark(_ e: CGEvent) -> CGEvent { e.setIntegerValueField(.eventSourceUserData, value: tag); return e }
+    static func ours(_ e: NSEvent) -> Bool { e.cgEvent?.getIntegerValueField(.eventSourceUserData) == tag }
+    // A button or modifier the session holds but the hardware does not was posted and never let go (a helper stopped mid-gesture): let it go.
+    static func releaseHeld() {
+        let at = CGEvent(source: nil)?.location ?? .zero
+        for (button, up) in [(CGMouseButton.left, CGEventType.leftMouseUp), (.right, .rightMouseUp)]
+        where CGEventSource.buttonState(.combinedSessionState, button: button) && !CGEventSource.buttonState(.hidSystemState, button: button) {
+            if let e = CGEvent(mouseEventSource: nil, mouseType: up, mouseCursorPosition: at, mouseButton: button) { mark(e).post(tap: .cghidEventTap) }
+        }
+        let keys: CGEventFlags = [.maskCommand, .maskShift, .maskAlternate, .maskControl]
+        let hardware = CGEventSource.flagsState(.hidSystemState)
+        if !CGEventSource.flagsState(.combinedSessionState).intersection(keys).subtracting(hardware.intersection(keys)).isEmpty, let e = CGEvent(source: nil) {
+            e.type = .flagsChanged; e.flags = hardware; mark(e).post(tap: .cghidEventTap)
+        }
+    }
+}
+// Esc twice within a second, from any app, is the kill switch; a single press keeps Esc's usual one-layer job.
+struct EscTaps {
+    static let window: TimeInterval = 1.0
+    var last = -TimeInterval.infinity
+    // true on the second press inside the window; the press after that starts a new pair.
+    mutating func press(at t: TimeInterval) -> Bool {
+        if t - last < 0.03 { return false }   // one physical press seen by two listeners (the Esc hot key and a monitor)
+        if t - last <= Self.window { last = -.infinity; return true }
+        last = t; return false
+    }
+}
+
 // The box can take typing (canBecomeKey) without pulling Clover forward (nonactivating): the user's app stays in front.
 final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
 
@@ -2743,6 +2776,15 @@ final class App: NSObject, WKScriptMessageHandler {
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] e in
             if e.type != .keyDown || e.modifierFlags.contains(.command) { self?.userSwitch = Date() }   // a click or ⌘-Tab: the user is choosing
         }
+        // The kill switch hears Esc from behind any app (global) and inside Clover's own windows (local); the box's Esc hot key reports too.
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard e.keyCode == 53, !e.isARepeat, !CloverInput.ours(e) else { return }
+            self?.escPressed(escape: false)
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            if e.keyCode == 53, !e.isARepeat { self?.escPressed(escape: false) }
+            return e   // the page and fields still get their Esc
+        }
         DistributedNotificationCenter.default().addObserver(forName: .init("clover.raise"), object: nil, queue: .main) { [weak self] n in
             self?.allowUntil = Date().addingTimeInterval(3)   // hands raise an app for a mouse click, then put the user's app back
             self?.allowUserApp = n.object as? String == "user"   // a voice focus request changes the user's app; a temporary hands raise does not
@@ -3066,6 +3108,23 @@ final class App: NSObject, WKScriptMessageHandler {
         if engine.isRunning { hush() }
         cue("soundStop"); js("stopped", "Answer stopped")
         let g = gen; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in if g == gen { close(clear: false) } }
+    }
+
+    var escTaps = EscTaps()
+    func escPressed(escape single: Bool = true) {
+        if escTaps.press(at: ProcessInfo.processInfo.systemUptime) { return stopEverything() }
+        if single { escape() }
+    }
+    // Esc twice: everything stops at once. The ask and its hands (their own SIGTERM lets go of a held button), background agents,
+    // speech, the mic, a guide's drawing and ring, and any button or modifier Clover's events still hold.
+    func stopEverything() {
+        let anything = busy || engine.isRunning || dictating || voice?.isRunning == true || drawing.active || drawing.hasInput || agentsUI.hasLive
+        if agentsUI.hasLive { agentsUI.stopAll() }
+        hush(); shush(); drawing.clear(); unpoint()
+        CloverInput.releaseHeld()
+        guard anything else { return }
+        cue("soundStop")
+        if panel.isVisible { js("stopped", "Stopped everything"); hide(after: 1.5) }
     }
 
     func cancel() {
@@ -7386,6 +7445,7 @@ enum Hands {
     // (macOS 15+; technique from trycua/cua-driver, MIT). Other keys keep the plain post: authenticated keys skip the path menu shortcuts use.
     static let authenticate = dlsym(skyLight, "SLEventSetAuthenticationMessage").map { unsafeBitCast($0, to: (@convention(c) (CGEvent, AnyObject) -> Void).self) }
     static func postKey(_ e: CGEvent, pid: Int32, web: Bool) {
+        e.setIntegerValueField(.eventSourceUserData, value: 0x436C_6F76)   // CloverInput.tag
         let factory = NSSelectorFromString("messageWithEventRecord:pid:version:")
         guard web, let skyPost, let authenticate, let type: AnyClass = NSClassFromString("SLSEventAuthenticationMessage"), (type as AnyObject).responds(to: factory),
               let method = (type as AnyObject).method(for: factory),
@@ -7423,7 +7483,7 @@ enum Hands {
         }
     }
     static func deliver(_ e: CGEvent, at p: CGPoint, pid: Int32, window: UInt32, fields: [UInt32: Int64] = [:]) {
-        e.flags = []; e.location = p; stampLocation?(e, p)
+        e.setIntegerValueField(.eventSourceUserData, value: 0x436C_6F76); e.flags = []; e.location = p; stampLocation?(e, p)
         let routing: [UInt32: Int64] = window == 0 ? [40: Int64(pid)] : [40: Int64(pid), 51: Int64(window), 91: Int64(window), 92: Int64(window)]
         for (field, value) in fields.merging(routing, uniquingKeysWith: { $1 }) { e.setIntegerValueField(CGEventField(rawValue: field)!, value: value) }
         if let skyPost { skyPost(pid, e) } else { e.postToPid(pid) }
@@ -7593,7 +7653,7 @@ enum Hands {
         defer { CGWarpMouseCursorPosition(saved) }
         func post(_ type: CGEventType, _ p: CGPoint, _ count: Int) throws {
             guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { throw Failure("Could not create mouse event.") }
-            e.flags = []; e.setIntegerValueField(.mouseEventClickState, value: Int64(count)); e.post(tap: .cghidEventTap)
+            e.setIntegerValueField(.eventSourceUserData, value: 0x436C_6F76); e.flags = []; e.setIntegerValueField(.mouseEventClickState, value: Int64(count)); e.post(tap: .cghidEventTap)
         }
         var held = false
         defer { if held { try? post(right ? .rightMouseUp : .leftMouseUp, to ?? from, 1) } }
@@ -7617,7 +7677,7 @@ enum Hands {
         defer { CGWarpMouseCursorPosition(saved) }; CGWarpMouseCursorPosition(spot)
         let vertical = ["down","up"].contains(direction), amount = Int32(((["down","right"].contains(direction) ? -500.0 : 500.0) * fraction).rounded())
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: vertical ? amount : 0, wheel2: vertical ? 0 : amount, wheel3: 0) else { throw Failure("Could not create scroll event.") }
-        event.flags = []; event.post(tap: .cghidEventTap)
+        event.setIntegerValueField(.eventSourceUserData, value: 0x436C_6F76); event.flags = []; event.post(tap: .cghidEventTap)
     }
     static func scrollArea(_ a: NSRunningApplication, target: CGPoint? = nil) throws -> AXUIElement {
         let (_, w) = try root(a), start = Date(); var queue = [w], i = 0, found: [AXUIElement] = []
@@ -8317,7 +8377,7 @@ InstallEventHandler(GetApplicationEventTarget(), { _, ev, _ in
     let pressed = GetEventKind(ev) == UInt32(kEventHotKeyPressed)
     var hk = EventHotKeyID()
     GetEventParameter(ev, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
-    DispatchQueue.main.async { if hk.id == 2 { if pressed { app.escape() } } else if hk.id == 3 || hk.id == 4 { if pressed { app.defaultAction() } } else if hk.id == 5 { if pressed { app.moveToAgent() } } else if hk.id == 6 { app.dictateShortcut(pressed) } else if hk.id == 7 { if pressed { app.pasteLastDictation() } } else { app.shortcut(pressed) } }
+    DispatchQueue.main.async { if hk.id == 2 { if pressed { app.escPressed() } } else if hk.id == 3 || hk.id == 4 { if pressed { app.defaultAction() } } else if hk.id == 5 { if pressed { app.moveToAgent() } } else if hk.id == 6 { app.dictateShortcut(pressed) } else if hk.id == 7 { if pressed { app.pasteLastDictation() } } else { app.shortcut(pressed) } }
     return noErr
 }, 2, &specs, nil, nil)
 var ref: EventHotKeyRef?

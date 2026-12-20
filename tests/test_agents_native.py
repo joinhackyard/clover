@@ -69,7 +69,7 @@ final class AppStub{
  func frame(_ f:NSRect,on target:NSScreen?=nil,animate:Bool=false){panel.setFrame(f,display:true)}
  func cue(_ name:String){};func sound(_ name:String,_ v:Float){};func startFollowingPointerScreen(){}
  func hide(after:Double){}
- func escape(){};func shortcut(_ pressed:Bool){};func dictateShortcut(_ pressed:Bool){};func pasteLastDictation(){}
+ func escape(){};func escPressed(escape:Bool=true){};func shortcut(_ pressed:Bool){};func dictateShortcut(_ pressed:Bool){};func pasteLastDictation(){}
  struct DrawingStub{var active=false};let drawing=DrawingStub();func avoidDrawing(){}
 ''' + show + defaults + '''
 }
