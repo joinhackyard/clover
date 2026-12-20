@@ -176,7 +176,7 @@ class AgentTests(unittest.TestCase):
         for draw in (False,True):   # Drawings off swaps DRAWING for POINTER: both must fit
             self.prefs.update(draw=draw,pointer=True,askMe=True,learnMe=True,tips=True,learn=True)
             prompt=clover.system_prompt(clover.ASK_FIRST)
-            self.assertLessEqual(len(prompt.replace(clover.ME,installed)),10050)   # same 1.3.2 cap as test_screen_draw
+            self.assertLessEqual(len(prompt.replace(shlex.quote(clover.ME),installed).replace(clover.ME,installed)),10050)   # same 1.3.2 cap as test_screen_draw
         self.assertIn('(--look if none)',clover.POINTER)
         self.assertLess(prompt.index(clover.AGENT_HANDOFF),250);self.assertEqual(prompt.count(clover.AGENT_HANDOFF),1)
 

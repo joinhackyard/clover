@@ -3,6 +3,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -150,7 +151,7 @@ class DrawingTests(unittest.TestCase):
         installed = str(Path.home()/'Applications/Clover.app/Contents/Resources/clover.py')
         self.assertIn('--draw',prompt)
         self.assertIn('use ' + clover.DRAW + ' once on Request screen unless user names another',prompt)
-        self.assertLessEqual(len(prompt.replace(clover.ME,installed)),10050)   # +50 for the send-to-running-input rule (1.3.2)
+        self.assertLessEqual(len(prompt.replace(shlex.quote(clover.ME),installed).replace(clover.ME,installed)),10050)   # +50 for the send-to-running-input rule (1.3.2)
         self.assertIn('draw',clover.switches())
         self.assertFalse(clover.replayable(clover.DRAW + " '{}'"))
 
