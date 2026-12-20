@@ -685,6 +685,14 @@ SEPARATORS = {';', '&&', '||', '&', '|', '|&'}
 TERMINAL_APPS = {'terminal', 'iterm', 'iterm2', 'warp', 'ghostty', 'kitty', 'alacritty', 'wezterm', 'wezterm-gui', 'hyper', 'tabby', 'rio'}
 
 
+def submits(chord):
+    """A key chord that sends a line: Return, Enter, keypad Enter, or ⌃M / ⌃J."""
+    parts = [p.strip().casefold() for p in re.split(r'\+(?=.)', str(chord or '').replace(' ', ''))]
+    base, mods = (parts[-1] if parts else ''), set(parts[:-1])
+    return base in ('return', 'enter', 'kp_enter', 'kpenter', 'keypadenter', '↩', '⌤', '\n', '\r') or \
+        base in ('m', 'j') and bool(mods & {'ctrl', 'control', '⌃'})
+
+
 def _word(token):
     return os.path.basename(token.strip('"\'')).casefold()
 
@@ -728,8 +736,11 @@ def _fetch_targets(name, args):
     for i, a in enumerate(args):
         if a in ('-o', '--output', '--output-document', '-O') and i + 1 < len(args) and not (name == 'curl' and a == '-O'):
             out.add(args[i + 1])
-        elif name == 'curl' and re.fullmatch(r'-o\S+|--output=\S+', a): out.add(re.sub(r'^-o|^--output=', '', a))
-        elif name == 'wget' and re.fullmatch(r'-O\S+|--output-document=\S+', a): out.add(re.sub(r'^-O|^--output-document=', '', a))
+        elif a.startswith('--output=') or a.startswith('--output-document='): out.add(a.split('=', 1)[1])
+        elif re.fullmatch(r'-[a-zA-Z]+', a) or re.fullmatch(r'-[a-zA-Z]*[oO]\S*', a):   # clusters: -sSLo file, -fsSLofile, -qO file, -qOfile
+            m = re.fullmatch(r'-([a-zA-Z]*?)(o|O)(.*)', a) if a[1:2] != '-' else None
+            if m and (name == 'curl' and m[2] == 'o' or name == 'wget' and m[2] == 'O' or name not in ('curl', 'wget')):
+                out.add(m[3] or (args[i + 1] if i + 1 < len(args) else ''))
         elif re.fullmatch(r'\d?>>?|&>>?', a) and i + 1 < len(args): out.add(args[i + 1])
     if name == 'wget' and not any(a.startswith(('-O', '--output-document')) for a in args) or \
             name == 'curl' and any(a in ('--remote-name', '--remote-name-all') or re.fullmatch(r'-[a-zA-Z]*O[a-zA-Z]*', a) for a in args):
@@ -749,7 +760,7 @@ def download_and_run(text, depth=0):
     if depth > 4 or not text.strip(): return ''
     try: tokens = shell_tokens(text.replace('\\\n', ' '))
     except ValueError: tokens = re.findall(r'[^\s|;&()]+|[|;&()]+', text)
-    fetched = interp = False
+    fetched = interp = seen_fetch = False
     files = set()
     for pipe in _stages(tokens):
         fetch_at = None
@@ -765,11 +776,15 @@ def download_and_run(text, depth=0):
                 interp = True
                 if fetch_at is not None: return 'block'                                       # curl … | (tee x |) sh
                 if code_fetch and any(re.search(r'\$\(|`|<\(', a) for a in code): return 'block'   # sh -c "$(curl …)"
-                program = '' if inline else next((a for a in args if not a.startswith('-')), '')
-                if program and os.path.basename(program) in files: return 'block'            # curl -o x …; sh x
-            elif words and os.path.basename(words[0].strip('"\'')) in files: return 'block'  # curl -o x …; ./x
+                module = any(a == '-m' or re.fullmatch(r'-[a-zA-Z]*m', a) for a in args)
+                program = '' if inline or module else next((a for a in args if not a.startswith('-')), '')
+                if program and (os.path.basename(program) in files or seen_fetch and not program.startswith(SYSTEM_BIN) and program != ME):
+                    return 'block'                                                            # curl -o x …; sh x — or any script after a fetch
+            elif words and (os.path.basename(words[0].strip('"\'')) in files or
+                            seen_fetch and '/' in words[0] and not words[0].startswith(SYSTEM_BIN) and words[0] != ME and not is_fetch):
+                return 'block'                                                                # curl -o x …; ./x — or any non-system program
             if is_fetch:
-                fetched = True
+                fetched = seen_fetch = True
                 if fetch_at is None: fetch_at = at
                 files |= _fetch_targets(name, args)
             if 'ask' in nested: fetched = interp = True
@@ -989,9 +1004,11 @@ def gate():
     if download_and_run(cmd) == 'ask' and not agent_approved and not trusted_read:   # fetches and runs an interpreter: always the user's call
         if not os.environ.get('CLOVER_ASK'):
             decision(False, 'This command fetches from the internet and runs an interpreter; it needs the user\'s Allow.'); return
-        if ask_user({'q': 'Run code from the internet?', 'cmd': cmd[:800]}, 60) != 'y':
+        if len(cmd) > 800:   # the card must show all of it: never a truncated approval
+            decision(False, 'This command is too long to show for approval. Split the download and the run into short separate commands.'); return
+        if ask_user({'q': 'Run code from the internet?', 'cmd': cmd}, 60) != 'y':
             decision(False, 'The user said no. Do not try another way; say it was not done.'); return
-        preview_commands(cmd); record_external(); decision(True, ''); return
+        # approved: the rest of the gate still checks everything else in the command
     q = '' if agent_approved or trusted_read else risky(cmd) or ('Run outside the safe folder?' if inp.get('dangerouslyDisableSandbox') or external and cmd and os.environ.get('CLOVER_CLIENT') not in ('direct', 'antigravity') else '')
     if permission_mode() == 'auto' and q not in AUTO_ASKS: q = ''
     if not q or not os.environ.get('CLOVER_ASK') or not pref('safe', True):
@@ -3152,7 +3169,7 @@ def hands(*args):
                 if runs_downloaded_code(full):
                     denied.append('Clover always blocks typing a command that runs code downloaded from the internet.'); return False
                 app = str(check.get('app') or os.environ.get('CLOVER_FRONT', '')).casefold().removesuffix('.app')
-                enter = 'submit' in args[3:] or typed.endswith(('\n', '\r')) or args[0] == 'press' and args[1].casefold() in ('return', 'enter')
+                enter = 'submit' in args[3:] or '\n' in typed or '\r' in typed or args[0] == 'press' and submits(args[1])
                 if app in TERMINAL_APPS and enter or args[0] != 'press' and download_and_run(full) == 'ask':
                     if not os.environ.get('CLOVER_ASK'):
                         denied.append('Running a command in a terminal needs the user’s Allow card.'); return False
