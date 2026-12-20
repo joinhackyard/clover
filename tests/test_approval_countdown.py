@@ -1,5 +1,6 @@
 """The optional countdown on Allow cards: off by default, timing out denies, hovering holds it, early clicks are ignored."""
 from pathlib import Path
+import sys
 import unittest
 
 from tests import test_box_page
@@ -27,6 +28,7 @@ class CountdownWiringTests(unittest.TestCase):
         self.assertIn("'mouseenter', () => { held = true", ask)
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'macOS WebKit page check')
 class CountdownPageTests(unittest.TestCase):
     render = test_box_page.BoxPageTests.render   # the box page in a real WKWebView
 
