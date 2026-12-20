@@ -13,6 +13,7 @@ import clover
 from tests import scratch_dir
 
 ROOT = Path(__file__).resolve().parents[1]
+REAL_PREF = clover.pref
 
 
 def frames(*messages):
@@ -70,6 +71,7 @@ class McpServerTests(unittest.TestCase):
             _, replies = self.serve({'jsonrpc': '2.0', 'id': 7, 'method': 'tools/call', 'params': {'name': 'clover_ask', 'arguments': {'text': 'open Safari'}}})
         argv, kwargs = popen.call_args
         self.assertEqual(argv[0], [sys.executable, clover.ME, 'open Safari'])   # the same entry as a typed ask: the gate hook applies
+        self.assertEqual(kwargs['env']['CLOVER_SOURCE'], 'mcp')
         for key in ('CLOVER_ASK', 'CLOVER_AGENT', 'CLOVER_LIVE'):
             self.assertNotIn(key, kwargs['env'])
         self.assertTrue(kwargs['start_new_session'])
@@ -88,7 +90,8 @@ class McpServerTests(unittest.TestCase):
         self.assertIn('The user said no.', replies[0]['result']['content'][0]['text'])
 
     def test_look_stop_and_status(self):
-        with patch.object(clover, 'window_text', return_value='App: Notes\nShopping list') as read:
+        with patch.object(clover, 'window_text', return_value='App: Notes\nShopping list') as read, \
+             patch.object(clover, 'osa', return_value='button returned:Allow, gave up:false'):
             _, replies = self.serve({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'clover_look', 'arguments': {'app': 'Notes'}}},
                                     {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'clover_stop', 'arguments': {}}},
                                     {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'clover_status', 'arguments': {}}},
@@ -99,6 +102,51 @@ class McpServerTests(unittest.TestCase):
         self.assertEqual(by_id[2]['result']['content'][0]['text'], 'Nothing is running.')
         self.assertFalse(json.loads(by_id[3]['result']['content'][0]['text'])['busy'])
         self.assertEqual(by_id[4]['result'], {})
+
+    def test_look_needs_the_users_allow_once_per_app_and_never_reads_private_apps(self):
+        server = clover.McpServer(io.StringIO())
+        server.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'clientInfo': {'name': 'Editor "X"'}}})
+        dialogs = []
+        def dialog(script, *a, **k):
+            dialogs.append(script); return 'button returned:Allow, gave up:false'
+        with patch.dict(os.environ, {'CLOVER_FRONT': 'Notes'}), patch.object(clover, 'osa', side_effect=dialog), \
+             patch.object(clover, 'window_text', return_value='Shopping list') as read:
+            self.assertEqual(server.look(''), ('Shopping list', False))   # the front window by default
+            self.assertEqual(server.look('notes'), ('Shopping list', False))
+            self.assertEqual(len(dialogs), 1); self.assertIn("Editor 'X'", dialogs[0]); self.assertIn('Notes', dialogs[0])
+            for app in ('1Password', 'Keychain Access', 'Passwords', 'Messages', 'Mail', 'System Settings', 'Bitwarden'):
+                text, failed = server.look(app)
+                self.assertTrue(failed); self.assertIn('never shares', text)
+            self.assertEqual(len(dialogs), 1)
+            with patch.dict(os.environ, {'CLOVER_FRONT': 'Messages'}):
+                self.assertTrue(server.look('')[1])
+        read.assert_called_with('notes')
+        self.assertEqual(read.call_count, 2)
+        with patch.object(clover, 'osa', return_value=''), patch.object(clover, 'window_text') as read:   # Don't Allow, or no answer
+            text, failed = server.look('Safari')
+        self.assertTrue(failed); read.assert_not_called()
+        with patch.object(clover, 'osa', return_value='button returned:Allow, gave up:true'), patch.object(clover, 'window_text') as read:
+            self.assertTrue(server.look('Safari')[1]); read.assert_not_called()
+
+    def test_an_mcp_ask_is_never_the_users_own_words(self):
+        with patch.dict(os.environ, {'CLOVER_SOURCE': 'mcp', 'CLOVER_ASK': str(self.root)}), patch.object(clover, 'pref', REAL_PREF), \
+             patch.object(clover, 'PREFS', str(self.root / 'settings.json')):
+            (self.root / 'settings.json').write_text(json.dumps({'permissionMode': 'bypass', 'safe': False, 'learn': True, 'instant': True}))
+            self.assertEqual(clover.permission_mode(), 'ask')
+            self.assertTrue(clover.pref('safe', False)); self.assertFalse(clover.pref('learn', True)); self.assertFalse(clover.pref('instant', True))
+            self.assertFalse(clover.auto_allows('open the page'))
+            clover.save_request(str(self.root), 'type my password into Password')
+            self.assertFalse(os.path.exists(clover.request_file(str(self.root))))
+            self.assertFalse(clover._request_contains('my password'))
+            with patch.object(clover, 'read_rows', return_value=[{'t': clover.time.time(), 'q': 'my secret plan', 'a': 'ok'}]):
+                self.assertEqual(clover.recent(), [])
+            with patch.object(clover, 'RECENT', str(self.root / 'recent.jsonl')):
+                clover.remember_turn('from another app', 'done')
+                self.assertFalse((self.root / 'recent.jsonl').exists())
+        (self.root / 'settings.json').write_text(json.dumps({'permissionMode': 'bypass'}))
+        with patch.object(clover, 'PREFS', str(self.root / 'settings.json')), patch.object(clover, 'pref', REAL_PREF), patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('CLOVER_SOURCE', None)
+            self.assertEqual(clover.permission_mode(), 'bypass')   # the user's own asks keep their settings
 
     def test_stop_ends_the_running_ask_group(self):
         server = clover.McpServer(io.StringIO())
