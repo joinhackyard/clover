@@ -1973,6 +1973,7 @@ final class Buddy: NSObject {
     let wake = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false), wakeView = BuddyWakeView()
     var lastDot: CFTimeInterval = 0, rippleStart: CFTimeInterval = 0
     var outcome: (mood: BuddyMood, until: Date)?, moodSince: CFTimeInterval = 0
+    lazy var bubble = BuddyBubble()
     // Show how something ended (done, error) for a few seconds; it goes back to idle by itself.
     func flash(_ m: BuddyMood) {
         guard enabled else { return }
@@ -2026,6 +2027,7 @@ final class Buddy: NSObject {
     func place() {
         let s = scale.value, w = (BuddyPlace.size + 8) * s
         panel.setFrame(NSRect(x: round(x.value - w / 2), y: round(y.value - w / 2), width: w, height: w), display: false)
+        bubble.follow(panel.frame)
         view.frame = NSRect(x: 0, y: 0, width: w, height: w)
     }
     @objc func frame(_ l: CADisplayLink) {
@@ -2081,7 +2083,83 @@ final class Buddy: NSObject {
         else if x.settled(at: g.x) && y.settled(at: g.y) { flying = false }   // landed: following again uses the calm spring
     }
 }
+// A short line beside the buddy ("Clicking Send"): typed on a letter at a time, then it fades. Never takes a click.
+enum BubbleText {
+    static let maxWidth: CGFloat = 240, pad: CGFloat = 9, lines = 4
+    static func typeInterval(_ count: Int) -> TimeInterval { min(0.022, 0.9 / Double(max(1, count))) }   // whole line typed in 0.9 s at most
+    static func stay(_ text: String) -> TimeInterval { 3 + 0.04 * Double(text.split(whereSeparator: \.isWhitespace).count) }
+    // Beside the buddy on the right, or on its left near the right edge; centred on it and kept on screen. AppKit points.
+    static func frame(_ size: CGSize, beside buddy: CGRect, in screen: CGRect) -> CGRect {
+        var x = buddy.maxX + 4
+        if x + size.width > screen.maxX - 4 { x = buddy.minX - 4 - size.width }
+        let y = buddy.midY - size.height / 2
+        return CGRect(x: min(max(x, screen.minX + 4), screen.maxX - 4 - size.width), y: min(max(y, screen.minY + 4), screen.maxY - 4 - size.height), width: size.width, height: size.height)
+    }
+}
+final class BubbleView: NSView {
+    var text = NSAttributedString(), shown = 0
+    override var isFlipped: Bool { false }
+    override func draw(_ dirty: NSRect) {
+        let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
+        NSColor(calibratedRed: 0.98, green: 0.97, blue: 0.95, alpha: 0.97).setFill(); box.fill()
+        NSColor(calibratedRed: 0.11, green: 0.55, blue: 0.35, alpha: 0.35).setStroke(); box.lineWidth = 1; box.stroke()
+        text.attributedSubstring(from: NSRange(location: 0, length: min(shown, text.length)))
+            .draw(with: bounds.insetBy(dx: BubbleText.pad, dy: BubbleText.pad - 1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+final class BuddyBubble {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false), view = BubbleView()
+    var typing: Timer?, fade: DispatchWorkItem?
+    init() {
+        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.ignoresMouseEvents = true   // click-through
+        panel.level = .statusBar; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        // Kept out of screen captures; on releases where a hidden window draws blank, the house rule keeps it visible instead.
+        panel.sharingType = sharingType(hidden: true, majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+        panel.contentView = view
+    }
+    func say(_ words: String, beside buddy: CGRect) {
+        let line = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        typing?.invalidate(); fade?.cancel()
+        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let style = NSMutableParagraphStyle(); style.lineBreakMode = .byWordWrapping
+        view.text = NSAttributedString(string: String(line.prefix(240)), attributes: [.font: font, .foregroundColor: NSColor(calibratedRed: 0.1, green: 0.13, blue: 0.11, alpha: 1), .paragraphStyle: style])
+        let inner = BubbleText.maxWidth - 2 * BubbleText.pad, most = ceil(font.ascender - font.descender + font.leading + 2) * CGFloat(BubbleText.lines)
+        let fit = view.text.boundingRect(with: CGSize(width: inner, height: most), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let size = CGSize(width: ceil(min(inner, fit.width)) + 2 * BubbleText.pad + 2, height: ceil(min(most, fit.height)) + 2 * BubbleText.pad)
+        view.shown = 0; view.frame = CGRect(origin: .zero, size: size)
+        follow(buddy, size: size)
+        panel.alphaValue = 1; panel.orderFrontRegardless()
+        let total = view.text.length, step = BubbleText.typeInterval(total)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { view.shown = total; view.needsDisplay = true; finish(line); return }
+        typing = Timer.scheduledTimer(withTimeInterval: step, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            view.shown += 1; view.needsDisplay = true
+            if view.shown >= total { t.invalidate(); finish(line) }
+        }
+    }
+    func finish(_ line: String) {
+        let out = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; self.panel.animator().alphaValue = 0 }) { [weak self] in self?.panel.orderOut(nil) }
+        }
+        fade = out; DispatchQueue.main.asyncAfter(deadline: .now() + BubbleText.stay(line), execute: out)
+    }
+    func follow(_ buddy: CGRect, size: CGSize? = nil) {
+        guard size != nil || panel.isVisible else { return }
+        let screen = (NSScreen.screens.first { $0.frame.contains(CGPoint(x: buddy.midX, y: buddy.midY)) } ?? NSScreen.main)?.frame ?? .zero
+        panel.setFrame(BubbleText.frame(size ?? panel.frame.size, beside: buddy, in: screen), display: true)
+    }
+    func hide() { typing?.invalidate(); fade?.cancel(); panel.orderOut(nil) }
+}
 extension Buddy {
+    // A short status line beside the buddy (four lines at most); follows it until it fades.
+    func say(_ words: String) {
+        guard enabled else { return }
+        if !panel.isVisible { check() }
+        bubble.say(words, beside: panel.frame)
+    }
     // The wake panel covers the whole arc (and the landing ring) once, so nothing has to move while it draws.
     func showWake(_ f: BuddyFlight) {
         let xs = [f.from.x, f.to.x, f.control.x], ys = [f.from.y, f.to.y, f.control.y]
@@ -3267,6 +3345,10 @@ final class App: NSObject, WKScriptMessageHandler {
 
     func handsStep(_ j: [String: Any]) {
         guard j["phase"] as? String == "start" else { return }
+        // The step's words come from hands' owner-only file, never the notice; a stale file says nothing.
+        let path = Hands.stepFile, info = try? FileManager.default.attributesOfItem(atPath: path)
+        if let made = info?[.modificationDate] as? Date, Date().timeIntervalSince(made) < 3, (info?[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+           let words = try? String(contentsOfFile: path, encoding: .utf8), words.count <= 80 { buddy.say(words) }
         if let x = (j["x"] as? NSNumber)?.doubleValue, let y = (j["y"] as? NSNumber)?.doubleValue, x.isFinite, y.isFinite {
             buddy.aim(at: CGPoint(x: x, y: y), stay: min(2.5, max(0.5, (j["wait"] as? NSNumber)?.doubleValue ?? 1) + 0.9))
         }
@@ -3284,7 +3366,7 @@ final class App: NSObject, WKScriptMessageHandler {
         hush(); shush(); drawing.clear(); unpoint()
         CloverInput.releaseHeld()
         guard anything else { return }
-        cue("soundStop")
+        cue("soundStop"); buddy.say("Stopped everything")
         if panel.isVisible { js("stopped", "Stopped everything"); hide(after: 1.5) }
     }
 
