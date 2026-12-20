@@ -2097,13 +2097,13 @@ enum BubbleText {
     }
 }
 final class BubbleView: NSView {
-    var text = NSAttributedString(), shown = 0
+    var words = NSAttributedString(), shown = 0
     override var isFlipped: Bool { false }
     override func draw(_ dirty: NSRect) {
         let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
         NSColor(calibratedRed: 0.98, green: 0.97, blue: 0.95, alpha: 0.97).setFill(); box.fill()
         NSColor(calibratedRed: 0.11, green: 0.55, blue: 0.35, alpha: 0.35).setStroke(); box.lineWidth = 1; box.stroke()
-        text.attributedSubstring(from: NSRange(location: 0, length: min(shown, text.length)))
+        words.attributedSubstring(from: NSRange(location: 0, length: min(shown, words.length)))
             .draw(with: bounds.insetBy(dx: BubbleText.pad, dy: BubbleText.pad - 1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
@@ -2123,14 +2123,14 @@ final class BuddyBubble {
         typing?.invalidate(); fade?.cancel()
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let style = NSMutableParagraphStyle(); style.lineBreakMode = .byWordWrapping
-        view.text = NSAttributedString(string: String(line.prefix(240)), attributes: [.font: font, .foregroundColor: NSColor(calibratedRed: 0.1, green: 0.13, blue: 0.11, alpha: 1), .paragraphStyle: style])
+        view.words = NSAttributedString(string: String(line.prefix(240)), attributes: [.font: font, .foregroundColor: NSColor(calibratedRed: 0.1, green: 0.13, blue: 0.11, alpha: 1), .paragraphStyle: style])
         let inner = BubbleText.maxWidth - 2 * BubbleText.pad, most = ceil(font.ascender - font.descender + font.leading + 2) * CGFloat(BubbleText.lines)
-        let fit = view.text.boundingRect(with: CGSize(width: inner, height: most), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let fit = view.words.boundingRect(with: CGSize(width: inner, height: most), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         let size = CGSize(width: ceil(min(inner, fit.width)) + 2 * BubbleText.pad + 2, height: ceil(min(most, fit.height)) + 2 * BubbleText.pad)
         view.shown = 0; view.frame = CGRect(origin: .zero, size: size)
         follow(buddy, size: size)
         panel.alphaValue = 1; panel.orderFrontRegardless()
-        let total = view.text.length, step = BubbleText.typeInterval(total)
+        let total = view.words.length, step = BubbleText.typeInterval(total)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { view.shown = total; view.needsDisplay = true; finish(line); return }
         typing = Timer.scheduledTimer(withTimeInterval: step, repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
