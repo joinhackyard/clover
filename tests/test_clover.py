@@ -937,7 +937,7 @@ print(json.dumps({{'response': 'Only answering.'}}))
         home = Path(scratch_dir(self)); app = home / 'Clover.app'; app.mkdir()
         script = app / 'clover.py'; script.write_text(Path(clover.ME).read_text())
         (app / 'clover_engine.py').write_text((Path(clover.ME).parent / 'clover_engine.py').read_text())   # build.sh ships both
-        env = {k: v for k, v in os.environ.items() if not k.startswith('CLOVER_')} | {'HOME': str(home), 'CLOVER_DIR': str(home), 'CLOVER_CLIENT': 'antigravity'}
+        env = {k: v for k, v in os.environ.items() if not k.startswith('CLOVER_') and k != 'PYTHONDONTWRITEBYTECODE'} | {'HOME': str(home), 'CLOVER_DIR': str(home), 'CLOVER_CLIENT': 'antigravity'}   # a shell that turns bytecode off would hide the cache
         event = json.dumps({'tool_name': 'exec', 'tool_input': {'command': 'env FIXTURE=1 rm /tmp/file'}})
         run = lambda *a, stdin='': subprocess.run([*a], input=stdin, env=env, capture_output=True, text=True, cwd=home, timeout=20)
         for args, stdin in ((['--gate'], event), (['--no-such-flag'], '')):
