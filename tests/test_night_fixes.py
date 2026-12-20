@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import shlex
 import unittest
 from unittest.mock import Mock, patch
 
@@ -227,7 +228,7 @@ class NightTests(unittest.TestCase):
             shell.assert_not_called(); preview.assert_not_called()
 
     def test_shortcuts_canonicalize_helpers_before_learning_and_replay(self):
-        for helper in ('./clover.py', 'python3 ./clover.py', f'python3 {clover.ME}'):
+        for helper in ('./clover.py', 'python3 ./clover.py', f'python3 {shlex.quote(clover.ME)}'):
             with self.subTest(helper=helper):
                 command=helper+' --place Fixture fullscreen monitor'
                 self.assertIsNotNone(clover.learn('quiet time',[command],'Placed.'))
@@ -248,12 +249,12 @@ class NightTests(unittest.TestCase):
 
     def test_helper_aliases_and_resource_directory_do_not_leak_into_replay(self):
         command=f'{clover.PLACE} Fixture fullscreen monitor'
-        for wrapped in (f'TASK_HELPER={clover.ME}; "$TASK_HELPER" --place Fixture fullscreen monitor',
-                        f'P={clover.ME}; python3 "${{P}}" --place Fixture fullscreen monitor',
-                        f'cd {os.path.dirname(clover.ME)} && ./clover.py --place Fixture fullscreen monitor'):
+        for wrapped in (f'TASK_HELPER={shlex.quote(clover.ME)}; "$TASK_HELPER" --place Fixture fullscreen monitor',
+                        f'P={shlex.quote(clover.ME)}; python3 "${{P}}" --place Fixture fullscreen monitor',
+                        f'cd {shlex.quote(os.path.dirname(clover.ME))} && ./clover.py --place Fixture fullscreen monitor'):
             with self.subTest(wrapped=wrapped): self.assertEqual(clover.shortcut_commands('quiet time',[wrapped]),[command])
         self.assertIsNone(clover.shortcut_commands('quiet time',[f'P=/tmp/clover.py; "$P" --place Fixture full monitor']))
-        self.assertIsNone(clover.shortcut_commands('quiet time',[f'cd {os.path.dirname(clover.ME)} && {clover.SHOW} relative.txt']))
+        self.assertIsNone(clover.shortcut_commands('quiet time',[f'cd {shlex.quote(os.path.dirname(clover.ME))} && {clover.SHOW} relative.txt']))
 
     def test_fullscreen_and_maximize_teach_their_distinct_native_actions(self):
         with patch.object(clover,'app_named',side_effect=lambda s:'Fixture' if s=='fixture' else None),patch.object(clover,'proc_of',side_effect=lambda s:s), \

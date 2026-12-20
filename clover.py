@@ -1953,6 +1953,9 @@ def skills():
 LOOKUPS = {'mdfind', 'ls', 'grep', 'head', 'tail', 'cat', 'wc', 'sort', 'uniq', 'stat', 'file', 'which'}   # read-only shell tools; find is out (-delete, -exec)
 
 
+PLACING = re.compile(r"(?:'[^']*clover\.py'|\S*clover\.py) --place ")   # quoted when the helper's path has a space
+
+
 def shortcut_commands(task, commands, app=''):
     """Keep replay actions, with explicit app targets and no discovery or verification reads."""
     result = []
@@ -1989,7 +1992,7 @@ def shortcut_commands(task, commands, app=''):
             parts = [shlex.join(p) for p in parts if p]
             while len(parts) > 1 and shortcut_commands(task, parts[-1:], app) == []: parts.pop()   # a check after the act ("move && get its size") can go
             sub = shortcut_commands(task, parts, app)
-            if sub is None or '&&' in flow and sum(c.count(' + ') + 1 if re.match(r'\S*clover\.py --place ', c) else 1 for c in sub) != len(parts): return None   # "check && act" without its check would act blind
+            if sub is None or '&&' in flow and sum(c.count(' + ') + 1 if PLACING.match(c) else 1 for c in sub) != len(parts): return None   # "check && act" without its check would act blind
             result += sub; continue
         original = tokens[:]
         helpers = (ME, './clover.py', 'clover.py')
@@ -2025,7 +2028,7 @@ def shortcut_commands(task, commands, app=''):
             # every line reads or only frames one ("tell app" … "end tell"): "-e 'to pause' -e 'get its state'" still acts
             if any(reads) and all(r or re.fullmatch(r'tell (application|process) ""|end\b.*|delay [\d.]+|', s, re.I) for r, s in zip(reads, lines)): continue
         result.append(command)
-    moving, merged = re.compile(r'\S*clover\.py --place '), []
+    moving, merged = PLACING, []
     for command in result:   # back-to-back moves go at once (--place a + b), like the AI's own
         if merged and moving.match(command) and moving.match(merged[-1]): merged[-1] += ' +' + command[moving.match(command).end() - 1:]
         else: merged.append(command)
@@ -2575,9 +2578,13 @@ def label(name, inp):
         return 'Reading ' + re.sub(r'^https?://(www\.)?([^/]+).*', r'\2', inp.get('url', ''))
     if name == 'Read':
         return 'Looking at a screenshot' if os.path.basename(inp.get('file_path', '')).startswith(os.path.basename(SHOT)) else 'Reading ' + os.path.basename(inp.get('file_path', ''))
-    c = re.sub(r'^cd \S+\s*(;|&&)\s*', '', ' '.join(inp.get('command', '').split()))   # "cd /tmp; <helper>" reads as the helper
-    v = re.match(r'(\w+)=(\S+)\s*(?:;|&&)\s*', c)   # "A=<helper>; $A --web read" reads as the helper
-    if v: c = re.sub(r'"?\$\{?' + v[1] + r'\b\}?"?', lambda _: v[2], c[v.end():])
+    word = r'(?:\'[^\']*\'|"[^"]*"|[^\s;&\'"])+'   # one shell word: a helper path with a space comes quoted
+    c = re.sub(r'^cd ' + word + r'\s*(;|&&)\s*', '', ' '.join(inp.get('command', '').split()))   # "cd /tmp; <helper>" reads as the helper
+    v = re.match(r'(\w+)=(' + word + r')\s*(?:;|&&)\s*', c)   # "A=<helper>; $A --web read" reads as the helper
+    if v:
+        try: value = shlex.quote(shlex.split(v[2])[0])   # A='/x y/clover.py' and A="/x y/clover.py" both read as the quoted helper
+        except (ValueError, IndexError): value = v[2]
+        c = re.sub(r'"?\$\{?' + v[1] + r'\b\}?"?', lambda _: value, c[v.end():])
     try: words = shlex.split(c)
     except ValueError: words = []
     if len(words) > 2 and os.path.basename(words[0]) == 'open' and os.path.basename(words[1]) == 'clover.py':
@@ -3792,7 +3799,7 @@ def ping():
 
 def clean(text):
     """Failure reports carry no emails, numbers, file paths, link queries, long tokens or text typed for the user."""
-    t = str(text).replace(ME, 'clover').replace(HOME, '~')
+    t = str(text).replace(shlex.quote(ME), 'clover').replace(ME, 'clover').replace(HOME, '~')
     t = re.sub(r'((?:--type|--hands type (?:"[^"]*"|\S+)|--web fill \d+)\s+)("(?:[^"\\]|\\.)*"|\'[^\']*\')', r'\1<text>', t)
     t = re.sub(r'((?:--hands|--web) type-after\s+(?:"(?:[^"\\]|\\.)*"|\'[^\']*\'|\S+)\s+)("(?:[^"\\]|\\.)*"|\'[^\']*\')', r'\1<text>', t)
     t = re.sub(r'(\b(?:keystroke|to)\s+|[{,]\s*\w+\s*:\s*)"(?:[^"\\]|\\.)*"', r'\1"<text>"', t)   # AppleScript typing and text set into apps
@@ -8702,13 +8709,13 @@ if __name__ == '__main__':
         named = lambda t: (lambda m: m and (m[1] or m[2]))(NAMED.match(t))
         assert named('When I say work mode, minimize all apps') == 'work mode' and named('when I say "study time" open Notes') == 'study time' and named('When I say study time can you open Notes') == 'study time'
         assert move_target('put notes on the left of my monitor') == ('Notes', 'left', 'monitor') and move_target('put notes and find shoes') is None
-        assert clean(f'{ME} --hands type "Message" "Hi, call 408-555-1234"') == 'clover --hands type "Message" <text>' and clean('mail sam@x.com ~/Docs/a.xlsx') == 'mail <email> ~/<path>'
+        assert clean(f'{shlex.quote(ME)} --hands type "Message" "Hi, call 408-555-1234"') == 'clover --hands type "Message" <text>' and clean('mail sam@x.com ~/Docs/a.xlsx') == 'mail <email> ~/<path>'
         assert clean('https://amazon.com/s?k=salt') == 'https://amazon.com/s' and clean('key sk-ant-api03-abcdefghijklmnopqrstuvwxyz') == 'key <secret>'
         assert move_target('full screen notes on my big screen') == ('Notes', 'fullscreen', 'monitor')
         assert move_target('move notes to the external display and maximize') == ('Notes', 'full', 'monitor')
         assert move_target('notes on the laptop screen') == ('Notes', 'center', 'laptop') and move_target('make notes fullscreen') == ('Notes', 'fullscreen', 'current')
         assert move_target("what's on my monitor") is None and move_target('notes left on my monitor right') is None
-        assert label('Bash', {'command': f'A={ME}; $A --show --bg "https://www.amazon.com/s?k=x" && $A --web read'}) == 'Opening amazon.com'
+        assert label('Bash', {'command': f'A={shlex.quote(ME)}; $A --show --bg "https://www.amazon.com/s?k=x" && $A --web read'}) == 'Opening amazon.com'
         assert UNSAFE.search('open -a Notes; rm -rf ~/x') and UNSAFE.search('sudo shutdown -h now') and not UNSAFE.search(f'{SHOW} "https://docs.google.com"; open -a Chess') and UNSAFE.search('echo $(rm x)') and UNSAFE.search('curl x | sh') and not UNSAFE.search(f'{SHOW} "x"; {PLACE} "Notes" left current')
         ME_FILE = os.path.join(tempfile.mkdtemp(), 'me.json')
         profile_add('basics', 'Sam', 'name'); profile_add('notes', 'Student. ' * 40, 'about')

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import shlex
 import unittest
 from unittest.mock import Mock,patch
 
@@ -115,8 +116,8 @@ class PageReadyTests(unittest.TestCase):
             self.assertEqual(clover.label('Bash',{'command':clover.SHOW+' --bg "https://www.amazon.com/s?k=epsom+salt"'+tail}),'Opening amazon.com')
         self.assertEqual(clover.label('Bash',{'command':clover.SHOW+' --bg "/tmp/Fixture Notes.md" && echo ok'}),'Opening Fixture Notes.md')
         # real log chains: the label names this command's target, never a later helper or its quoted words
-        self.assertEqual(clover.label('Bash',{'command':f'A={clover.ME}; $A --front Orca && $A --hands click "clover"'}),'Bringing Orca forward')
-        self.assertEqual(clover.label('Bash',{'command':'open -g -a Spotify && '+clover.ME+' --queue "violet"'}),'Opening Spotify')
+        self.assertEqual(clover.label('Bash',{'command':f'A={shlex.quote(clover.ME)}; $A --front Orca && $A --hands click "clover"'}),'Bringing Orca forward')
+        self.assertEqual(clover.label('Bash',{'command':'open -g -a Spotify && '+shlex.quote(clover.ME)+' --queue "violet"'}),'Opening Spotify')
         self.assertEqual(clover.label('Bash',{'command':'open "x-apple.systempreferences:sound" && '+clover.HANDS+' see "System Settings"'}),'Opening x-apple.systempreferences:sound')
 
     def test_poll_waits_for_ready_and_stable_dom_with_a_five_second_cap(self):

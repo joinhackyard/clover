@@ -1275,7 +1275,7 @@ class AgentTests(unittest.TestCase):
         row['_learningContext']=clover.handoff_context('Known context',[
             {'tool':'Bash','input':json.dumps({'command':f'{clover.PLACE} Editor fullscreen monitor'}),'status':'completed','result':'Placed.'}])
         self.receipt(row,'Read',{'file_path':'scratch.png'})
-        self.receipt(row,'Bash',{'command':f'python3 {clover.ME} --window Browser'})
+        self.receipt(row,'Bash',{'command':f'python3 {shlex.quote(clover.ME)} --window Browser'})
         self.receipt(row,'Bash',{'command':f'./clover.py --place Browser fullscreen laptop'})
         with patch.object(clover,'SKILLS',str(Path(self.root.name)/'skills.json')),patch.object(clover,'cached_hands',return_value=None):
             self.manager.finish(row,'done','Both arranged.')
