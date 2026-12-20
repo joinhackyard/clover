@@ -2214,6 +2214,26 @@ def remember_workflow(task, reply, ok, cmds):
 
 FILLER = set('um uh umm hmm like so bro yeah just actually okay ok hey wait new again also now then quick quickly real'.split())
 
+# Speech engines write sounds as tags: "[BLANK_AUDIO]", "(coughs)", "[music]", "♪". They are never words the user said.
+_NOISE = (r'blank[_ ]?audio|no speech|silence|music|music playing|applause|laughter|laughing|laughs?|chuckles?|coughs?|coughing|'
+          r'sighs?|sniffs?|breathing|clears? throat|noise|background noise|static|inaudible|unintelligible|indistinct|crosstalk|'
+          r'typing|keyboard|clicking|beeps?|wind|sound|silencio|música|musique|rires?|toux|tos')
+NOISE_TAG = re.compile(r'(?i)\[\s*(?:' + _NOISE + r')[^\]\[]{0,30}\]|\(\s*(?:' + _NOISE + r')[^()]{0,30}\)|\*\s*(?:' + _NOISE + r')\s*\*|[♪♫]+')
+# A whole utterance that only means "stop": cancelled here, never an AI ask (English, Spanish, French).
+STOP_SAID = {'stop', 'stop it', 'stop that', 'cancel', 'cancel it', 'cancel that', 'never mind', 'nevermind', 'forget it', 'forget about it',
+             'para', 'detente', 'alto', 'cancela', 'cancelar', 'cancélalo', 'cancelalo', 'olvídalo', 'olvidalo', 'déjalo', 'dejalo', 'no importa',
+             'arrête', 'arrete', 'arrêtez', 'arretez', 'annule', 'annuler', 'laisse tomber', 'oublie', 'oublie ça', 'oublie ca', 'peu importe', 'tant pis'}
+
+
+def clean_transcript(text):
+    """Drop noise tags; '' when nothing a person said is left."""
+    text = ' '.join(NOISE_TAG.sub(' ', str(text or '')).split())
+    return text if re.search(r'\w', text) else ''
+
+
+def stop_said(text):
+    return plain(clean_transcript(text)).strip(' .!¡?¿…') in STOP_SAID
+
 
 def gist(text):
     """The words that matter, in order: "um, can you make a new Zoom meeting?" == "start a zoom meeting"."""
@@ -2265,7 +2285,7 @@ def fast(text):
             return f'Removed {n} note{"s" * (n != 1)} for {app}.' if n else f'No notes for {app}.'
         result = app_note_add(app, said[2] or said[4])
         return f'Noted for {app}.' if result == 'saved' else result[len('not saved: '):].capitalize() + '.'
-    if t in ('no', 'yes', 'ok', 'okay', 'nevermind', 'never mind', 'cancel', 'nothing', 'thanks', 'thank you'):
+    if t in ('no', 'yes', 'ok', 'okay', 'nevermind', 'never mind', 'cancel', 'nothing', 'thanks', 'thank you') or stop_said(t):
         return None if os.environ.get('CLOVER_LIVE') == '1' else 'Okay.'   # stray word after a turn: no AI call; mid-sentence it starts the next words ("No, when I say …")
     m = re.fullmatch(r'(?:close|quit) (.+)', t)
     app = app_named(m[1]) if m and not DEICTIC.search(m[1]) else None
@@ -8139,6 +8159,8 @@ def main():
         else: front_now, _, task = line.rpartition('\t')
         os.environ['CLOVER_FRONT'] = front_now or os.environ.get('CLOVER_FRONT', '')
     task = task if args == ['--wait'] else ' '.join(a for a in args if a != '--plan') or ask()
+    task = clean_transcript(task)   # "[BLANK_AUDIO]", "(coughs)": nothing to ask
+    if remaining is not None: remaining = clean_transcript(remaining)
     if not task:
         return warm and stop_claude(warm)
     marked, marked_images = point_context(marks)
@@ -8154,6 +8176,11 @@ def main():
         if warm: stop_claude(warm)
         say('!', 'feedback')
         return say('✓', 'Review your feedback before opening GitHub.')
+    if stop_said(task) and not done:   # "stop", "never mind", "olvídalo", "laisse tomber": nothing for the AI
+        if not wait_commit(): return
+        if warm: stop_claude(warm)
+        end_turn('cancelled', emit=False)
+        return say('✓', 'Okay, cancelled.')
     ping()
     key = re.fullmatch(r'\W*(?:my )?(?:license )?key\W+([\w-]{8,})\W*', task, re.I)
     if key or not licensed():
