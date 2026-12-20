@@ -686,12 +686,22 @@ SEPARATORS = {';', '&&', '||', '&', '|', '|&'}
 TERMINAL_APPS = {'terminal', 'iterm', 'iterm2', 'warp', 'ghostty', 'kitty', 'alacritty', 'wezterm', 'wezterm-gui', 'hyper', 'tabby', 'rio'}
 
 
+KEY_MODIFIERS = {'cmd', 'command', '⌘', 'shift', '⇧', 'ctrl', 'control', '⌃', '^', 'alt', 'option', 'opt', '⌥', 'fn'}
+KEY_NAMES = {'esc', 'escape', 'tab', 'space', 'delete', 'backspace', 'forwarddelete', 'pagedown', 'pageup', 'home', 'end', 'left', 'right',
+             'down', 'up', 'plus', 'minus', 'zoomin', 'zoomout'} | {f'f{n}' for n in range(1, 13)}
+SUBMIT_KEYS = {'return', 'enter', 'kp_enter', 'kpenter', 'keypadenter', 'numpadenter', 'numpad_enter', 'keypad_enter', '↩', '⌤', '⏎'}
+
+
 def submits(chord):
-    """A key chord that sends a line: Return, Enter, keypad Enter, or ⌃M / ⌃J."""
-    parts = [p.strip().casefold() for p in re.split(r'\+(?=.)', str(chord or '').replace(' ', ''))]
-    base, mods = (parts[-1] if parts else ''), set(parts[:-1])
-    return base in ('return', 'enter', 'kp_enter', 'kpenter', 'keypadenter', '↩', '⌤', '\n', '\r') or \
-        base in ('m', 'j') and bool(mods & {'ctrl', 'control', '⌃'})
+    """True for a key chord that sends a line (Return, Enter, keypad Enter, ⌃M, ⌃J) and for any chord Clover cannot read:
+    unknown keys fail closed. Normalized like the native helper: lowercase, no whitespace at all, + or - between keys."""
+    t = re.sub(r'\s+', '', dashes(str(chord or '')).lower())
+    if not t: return True
+    parts = re.split(r'(?<=.)[+-](?=.)', t)
+    base, mods = parts[-1], parts[:-1]
+    if base in SUBMIT_KEYS or base in ('m', 'j') and {'ctrl', 'control', '⌃', '^'} & set(mods): return True
+    if any(m not in KEY_MODIFIERS for m in mods): return True
+    return not (base in KEY_NAMES or len(base) == 1 and base not in ('\n', '\r'))
 
 
 def _word(token):
@@ -777,8 +787,15 @@ def download_and_run(text, depth=0):
                 interp = True
                 if fetch_at is not None: return 'block'                                       # curl … | (tee x |) sh
                 if code_fetch and any(re.search(r'\$\(|`|<\(', a) for a in code): return 'block'   # sh -c "$(curl …)"
-                module = any(a == '-m' or re.fullmatch(r'-[a-zA-Z]*m', a) for a in args)
-                program = '' if inline or module else next((a for a in args if not a.startswith('-')), '')
+                if any(os.path.basename(a) in files for a in args): return 'block'            # curl -o x …; sh [flags] x
+                python = re.fullmatch(r'python[\d.]*|pypy[\d.]*', name)
+                at_m = next((i for i, a in enumerate(args[:-1]) if a == '-m'), None) if python else None
+                if at_m is not None:                                                          # python -m <module>: runs no file path
+                    module = args[at_m + 1]
+                    if seen_fetch or {module, module + '.py', module.split('.')[0], module.split('.')[0] + '.py'} & files: return 'block'
+                    program = ''
+                else:
+                    program = '' if inline else next((a for a in args if not a.startswith('-')), '')
                 if program and (os.path.basename(program) in files or seen_fetch and not program.startswith(SYSTEM_BIN) and program != ME):
                     return 'block'                                                            # curl -o x …; sh x — or any script after a fetch
             elif words and (os.path.basename(words[0].strip('"\'')) in files or
