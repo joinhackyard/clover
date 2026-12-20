@@ -968,9 +968,9 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(decision['permissionDecision'],'deny');ask.assert_not_called();self.assertIn('--web read',decision['permissionDecisionReason'])
 
     def test_trusted_read_helpers_pass_and_shell_mutations_still_ask(self):
-        read='python3 '+clover.ME+' --window'
+        read='python3 '+shlex.quote(clover.ME)+' --window'
         self.assertTrue(clover.agent_read_command(read));self.assertFalse(clover.agent_read_command(read+'; echo x > result'))
-        self.assertFalse(clover.agent_read_command('python3 '+clover.ME+' --hands type Answer value'))
+        self.assertFalse(clover.agent_read_command('python3 '+shlex.quote(clover.ME)+' --hands type Answer value'))
         with patch.object(clover,'preview_commands'):
             decision,ask=self.gate('Bash',{'command':read},CLOVER_AGENT='fixture')
         ask.assert_not_called();self.assertNotEqual(decision.get('permissionDecision'),'deny')

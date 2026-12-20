@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import shlex
 import unittest
 import unittest.mock
 from unittest.mock import Mock, patch
@@ -196,7 +197,7 @@ precondition(try! String(contentsOfFile:path, encoding:.utf8) == "y")
                      patch('sys.stdout',new_callable=io.StringIO) as out:
                     clover.gate()
                 self.assertEqual(out.getvalue(),'')
-        with patch('sys.stdin',io.StringIO(json.dumps({'tool_input':{'command':'open '+clover.ME+' --window'}}))), \
+        with patch('sys.stdin',io.StringIO(json.dumps({'tool_input':{'command':'open '+shlex.quote(clover.ME)+' --window'}}))), \
              patch('sys.stdout',new_callable=io.StringIO) as out:
             clover.gate()
         denied = json.loads(out.getvalue())['hookSpecificOutput']

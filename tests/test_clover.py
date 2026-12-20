@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import shlex
 import unittest
 from unittest.mock import patch
 
@@ -1224,7 +1225,7 @@ print(json.dumps({{'response': 'Only answering.'}}))
     def test_read_only_question_tools_stay_on_haiku_without_a_completion_marker(self):
         events=[]
         for n, name, inp in [('1','WebSearch',{'query':'fixture question'}), ('2','WebFetch',{'url':'https://fixture.invalid'}),
-                             ('3','Bash',{'command':f'{sys.executable} {clover.ME} --window'})]:
+                             ('3','Bash',{'command':f'{sys.executable} {shlex.quote(clover.ME)} --window'})]:
             events.extend([{'type':'assistant','message':{'content':[{'type':'tool_use','id':n,'name':name,'input':inp}]}},
                            {'type':'user','message':{'content':[{'type':'tool_result','tool_use_id':n,'content':'Source text'}]}}])
         p=unittest.mock.Mock(); p.stdin=io.StringIO(); p.ask=''; p.returncode=0

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import shlex
 import unittest
 import threading
 import urllib.error
@@ -57,16 +58,16 @@ class BackgroundTests(unittest.TestCase):
         self.assertIn('case "front": guard !front', swift)
 
     def test_recursive_ask_and_unrequested_activation_are_denied(self):
-        self.assertEqual(self.gate(f'env -u CLOVER_ASK -u CLAUDECODE python3 {clover.ME} ask again'), 'deny')
-        self.assertEqual(self.gate(f'python3 {clover.ME} --wait'), 'deny')
-        self.assertEqual(self.gate(f'env -u CLOVER_ASK {clover.ME} ask again'), 'deny')
-        self.assertEqual(self.gate(f'cd {os.path.dirname(clover.ME)} && env -u CLOVER_ASK sh clover.py ask again'), 'deny')   # the sh header makes sh a launcher
-        self.assertEqual(self.gate(f'xargs {clover.ME} ask again'), 'deny')
-        self.assertEqual(self.gate(f'printf again | xargs {clover.ME} ask'), 'deny')
-        self.assertEqual(self.gate(f'echo ready && env {clover.ME} ask again'), 'deny')
-        self.assertEqual(self.gate(f'python3 {clover.ME} --hands see Notes'), 'allow')
-        self.assertEqual(self.gate(f'A={clover.ME}; $A --front Fixture && $A --hands see Fixture'), 'allow')
-        self.assertEqual(self.gate(f'A={clover.ME}; $A ask again'), 'deny')
+        self.assertEqual(self.gate(f'env -u CLOVER_ASK -u CLAUDECODE python3 {shlex.quote(clover.ME)} ask again'), 'deny')
+        self.assertEqual(self.gate(f'python3 {shlex.quote(clover.ME)} --wait'), 'deny')
+        self.assertEqual(self.gate(f'env -u CLOVER_ASK {shlex.quote(clover.ME)} ask again'), 'deny')
+        self.assertEqual(self.gate(f'cd {shlex.quote(os.path.dirname(clover.ME))} && env -u CLOVER_ASK sh clover.py ask again'), 'deny')   # the sh header makes sh a launcher
+        self.assertEqual(self.gate(f'xargs {shlex.quote(clover.ME)} ask again'), 'deny')
+        self.assertEqual(self.gate(f'printf again | xargs {shlex.quote(clover.ME)} ask'), 'deny')
+        self.assertEqual(self.gate(f'echo ready && env {shlex.quote(clover.ME)} ask again'), 'deny')
+        self.assertEqual(self.gate(f'python3 {shlex.quote(clover.ME)} --hands see Notes'), 'allow')
+        self.assertEqual(self.gate(f'A={shlex.quote(clover.ME)}; $A --front Fixture && $A --hands see Fixture'), 'allow')
+        self.assertEqual(self.gate(f'A={shlex.quote(clover.ME)}; $A ask again'), 'deny')
         self.assertEqual(self.gate('osascript -e \'tell application "Notes" to activate\''), 'deny')
         for separator in (';', '&&', '|', '\n', '\n\n'):
             with self.subTest(separator=separator):
@@ -340,7 +341,7 @@ class BackgroundTests(unittest.TestCase):
                      patch.object(clover.time, 'sleep'), patch('sys.stdout', new_callable=io.StringIO) as out, \
                      patch('sys.argv', ['clover.py', '--front', 'Fixture']):
                     clover.main()   # no focus words found (they are English-only): a picture in place, and how to say the user asked
-                    osa.assert_not_called(); self.assertIn(f'{clover.ME} --front Fixture --asked', out.getvalue())
+                    osa.assert_not_called(); self.assertIn(f'{shlex.quote(clover.ME)} --front Fixture --asked', out.getvalue())
                     with patch('sys.argv', ['clover.py', '--front', 'Fixture', '--asked']): clover.main()
                     osa.assert_called_once_with('tell application "Fixture" to activate')
                     free.assert_called_once_with(user=True)

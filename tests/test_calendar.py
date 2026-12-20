@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import shlex
 import unittest
 from unittest.mock import patch
 
@@ -136,7 +137,7 @@ class CalendarTests(unittest.TestCase):
             self.assertEqual(clover.calendar_backend({'action': 'list'}), {'events': []})
         self.assertEqual(run.call_args.args[0], [clover.APP, '--calendar'])
         self.assertEqual(json.loads(run.call_args.kwargs['input']), {'action': 'list'})
-        self.assertFalse(clover.risky(clover.ME + ' --calendar \'{"action":"delete"}\''))
+        self.assertFalse(clover.risky(shlex.quote(clover.ME) + ' --calendar \'{"action":"delete"}\''))
 
     def test_model_cannot_call_native_calendar_directly(self):
         event = {'tool_name': 'Bash', 'tool_input': {}}
