@@ -663,8 +663,7 @@ _FETCH = r'(?:curl|wget|fetch|aria2c|https?|invoke-webrequest|iwr|invoke-restmet
 _INTERP = (r'(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\S+=\S*\s+)*)?(?:\S*/)?'
            r'(?:(?:ba|z|k|da|c|tc|fi|a)?sh|python[\d.]*|perl|ruby|node|deno|bun|php|lua|osascript|pwsh|powershell|iex|invoke-expression|source)\b')
 FETCH_EXEC = re.compile('(?i)' + '|'.join([
-    _FETCH + r'[^|;&\n]*\|\s*' + _INTERP + r'(?!\s+(?:-\w+\s+)*-[cem]\b)',                           # download | shell (program read from the pipe)
-    _FETCH + r'[^|;&\n]*\|\s*' + _INTERP + r'\s+(?:-\w+\s+)*-[cem]\b[^|&\n]*\b(?:exec|eval|compile|stdin\.read|source)\b',   # … | python -c "exec(stdin)"
+    _FETCH + r'[^;&\n]*\|\s*' + _INTERP,                                                       # download | … | shell
     r'\b(?:base64|openssl\s+(?:base64|enc))\b[^|;&\n]*\s(?:-d|-D|--decode)\b[^|;&\n]*\|\s*' + _INTERP,   # decoded blob | shell
     r'\b(?:xxd\s+-r|gunzip|zcat)\b[^|;&\n]*\|\s*' + _INTERP,
     _INTERP + r'\s+(?:-\w+\s+)*[\'"]?(?:<\(|\$\(|`)\s*' + _FETCH,                              # shell <(download), shell -c "$(download)"
@@ -675,10 +674,115 @@ FETCH_EXEC = re.compile('(?i)' + '|'.join([
 ]))
 
 
+FETCHERS = {'curl', 'wget', 'fetch', 'aria2c', 'http', 'https', 'httpie', 'xh', 'lwp-request', 'ftp', 'tftp', 'nc', 'ncat', 'socat',
+            'invoke-webrequest', 'iwr', 'invoke-restmethod', 'irm', 'start-bitstransfer'}
+INTERPRETERS = re.compile(r'(?:ba|z|k|da|c|tc|fi|a|mk)?sh|python[\d.]*|pypy[\d.]*|perl[\d.]*|ruby[\d.]*|node|nodejs|deno|bun|php[\d.]*|lua[\d.]*|'
+                          r'tclsh|wish|rscript|swift|osascript|pwsh|powershell(?:\.exe)?|iex|invoke-expression|source|\.|eval|exec|busybox|jshell|groovy')
+WRAPPERS = {'sudo': {'-u', '-g', '-h', '-p', '-c', '-C', '-r', '-t', '-U', '-D', '-T'}, 'doas': {'-u', '-C'}, 'env': {'-u', '-S', '-C', '-P'},
+            'command': set(), 'builtin': set(), 'exec': {'-a'}, 'nice': {'-n'}, 'nohup': set(), 'time': set(), 'caffeinate': {'-t', '-w'},
+            'timeout': set(), 'xargs': {'-I', '-L', '-n', '-P', '-s', '-E', '-d'}, 'arch': set(), 'stdbuf': set(), 'unbuffer': set()}
+SEPARATORS = {';', '&&', '||', '&', '|', '|&'}
+TERMINAL_APPS = {'terminal', 'iterm', 'iterm2', 'warp', 'ghostty', 'kitty', 'alacritty', 'wezterm', 'wezterm-gui', 'hyper', 'tabby', 'rio'}
+
+
+def _word(token):
+    return os.path.basename(token.strip('"\'')).casefold()
+
+
+def _program(words):
+    """The command a stage really runs, after assignments and wrappers (sudo, env, nice, xargs, …) -> (name, its args)."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if re.fullmatch(r'[A-Za-z_]\w*=.*', w): i += 1; continue
+        name = _word(w)
+        if name in WRAPPERS:
+            i += 1
+            while i < len(words) and (words[i].startswith('-') or name == 'env' and '=' in words[i] or name == 'timeout' and re.fullmatch(r'[\d.]+[smhd]?', words[i])
+                                      or name == 'nice' and re.fullmatch(r'-?\d+', words[i])):
+                i += 2 if words[i] in WRAPPERS[name] else 1
+            continue
+        if name == 'busybox' and i + 1 < len(words): i += 1; continue
+        return name, words[i + 1:]
+    return '', []
+
+
+def _stages(tokens):
+    """[[pipeline: [stage words, …]], …]. Parentheses (subshells, substitutions) split stages but stay in the pipeline."""
+    lines, pipe, words = [], [], []
+    for token in tokens + [';']:
+        paren = token.strip('()<>$') == '' and ('(' in token or ')' in token)
+        if token in SEPARATORS or paren:
+            if words: pipe.append(words)
+            words = []
+            if token in SEPARATORS - {'|', '|&'} and pipe:
+                lines.append(pipe); pipe = []
+        else:
+            words.append(token)
+    return lines
+
+
+def _fetch_targets(name, args):
+    """Files a fetch writes: -o/-O/--output values, URL basenames for curl -O and wget, and > redirects."""
+    out, urls = set(), [a for a in args if re.match(r'(?i)(?:https?|ftp)://', a)]
+    for i, a in enumerate(args):
+        if a in ('-o', '--output', '--output-document', '-O') and i + 1 < len(args) and not (name == 'curl' and a == '-O'):
+            out.add(args[i + 1])
+        elif name == 'curl' and re.fullmatch(r'-o\S+|--output=\S+', a): out.add(re.sub(r'^-o|^--output=', '', a))
+        elif name == 'wget' and re.fullmatch(r'-O\S+|--output-document=\S+', a): out.add(re.sub(r'^-O|^--output-document=', '', a))
+        elif re.fullmatch(r'\d?>>?|&>>?', a) and i + 1 < len(args): out.add(args[i + 1])
+    if name == 'wget' and not any(a.startswith(('-O', '--output-document')) for a in args) or \
+            name == 'curl' and any(a in ('--remote-name', '--remote-name-all') or re.fullmatch(r'-[a-zA-Z]*O[a-zA-Z]*', a) for a in args):
+        out |= {os.path.basename(urllib.parse.urlparse(u).path) for u in urls}
+    return {os.path.basename(t) for t in out if t and t != '-'}
+
+
+SHELL_CODE = re.compile(r'[|;&`]|\$\(|<\(')
+_FETCH_WORD = re.compile(r'(?i)(?:^|[\s|;&(`/])(?:' + '|'.join(map(re.escape, sorted(FETCHERS))) + r')(?=\s|$)')
+_INTERP_WORD = re.compile(r'(?i)(?:^|[\s|;&(`/])(?:(?:ba|z|k|da|c|tc|fi|a)?sh|python[\d.]*|perl|ruby|node|deno|bun|php|osascript|eval|source)(?=\s|$)')
+
+
+def download_and_run(text, depth=0):
+    """'block' when a download (or the file it saved) is run by a shell or interpreter; 'ask' when one command both fetches
+    and runs an interpreter in any other way; else ''. Works on shell tokens, so quotes, paths and wrappers do not hide either."""
+    text = str(text or '')
+    if depth > 4 or not text.strip(): return ''
+    try: tokens = shell_tokens(text.replace('\\\n', ' '))
+    except ValueError: tokens = re.findall(r'[^\s|;&()]+|[|;&()]+', text)
+    fetched = interp = False
+    files = set()
+    for pipe in _stages(tokens):
+        fetch_at = None
+        for at, words in enumerate(pipe):
+            name, args = _program(words)
+            is_fetch, is_interp = name in FETCHERS, bool(name) and bool(INTERPRETERS.fullmatch(name))
+            inline = is_interp and any(a in ('-c', '-e', '-Command', '-command', '-EncodedCommand') for a in args)
+            code = [a for i, a in enumerate(args) if SHELL_CODE.search(a) or inline and i and args[i - 1] in ('-c', '-e', '-Command', '-command')]
+            nested = [download_and_run(a, depth + 1) for a in code]   # sh -c "…", osascript 'do shell script "…"', "$(curl …)"
+            if 'block' in nested: return 'block'
+            code_fetch = any(_FETCH_WORD.search(a) for a in code)
+            if is_interp:
+                interp = True
+                if fetch_at is not None: return 'block'                                       # curl … | (tee x |) sh
+                if code_fetch and any(re.search(r'\$\(|`|<\(', a) for a in code): return 'block'   # sh -c "$(curl …)"
+                program = '' if inline else next((a for a in args if not a.startswith('-')), '')
+                if program and os.path.basename(program) in files: return 'block'            # curl -o x …; sh x
+            elif words and os.path.basename(words[0].strip('"\'')) in files: return 'block'  # curl -o x …; ./x
+            if is_fetch:
+                fetched = True
+                if fetch_at is None: fetch_at = at
+                files |= _fetch_targets(name, args)
+            if 'ask' in nested: fetched = interp = True
+            fetched = fetched or code_fetch
+            interp = interp or any(_INTERP_WORD.search(a) for a in code)
+    if fetched and re.search(r'(?:^|[\s/])(?:(?:ba|z|k|da)?sh|python[\d.]*|perl|ruby|node|source|\.)\s+(?:-\S+\s+)*<\(', text): return 'block'   # sh <(curl …)
+    return 'ask' if fetched and interp else ''
+
+
 def runs_downloaded_code(text):
-    """True when text pipes or substitutes a download, or a decoded blob, into a shell or interpreter."""
+    """True when text pipes, substitutes or saves-then-runs a download, or a decoded blob, through a shell or interpreter."""
     t = (text or '').replace('\\\n', ' ').replace('\\|', '|').replace('\\"', '"')
-    return bool(FETCH_EXEC.search(t))
+    return bool(FETCH_EXEC.search(t)) or download_and_run(text) == 'block'
 
 
 def permission_mode():
@@ -882,6 +986,12 @@ def gate():
         '--calendar' in tokens and any(t == APP or os.path.basename(t) in ('Clover', 'Clover-real') for t in tokens[:tokens.index('--calendar')])):
         decision(False, 'Use clover.py --hands or --calendar; native actions and safety overrides are not model tools.')
         return
+    if download_and_run(cmd) == 'ask' and not agent_approved and not trusted_read:   # fetches and runs an interpreter: always the user's call
+        if not os.environ.get('CLOVER_ASK'):
+            decision(False, 'This command fetches from the internet and runs an interpreter; it needs the user\'s Allow.'); return
+        if ask_user({'q': 'Run code from the internet?', 'cmd': cmd[:800]}, 60) != 'y':
+            decision(False, 'The user said no. Do not try another way; say it was not done.'); return
+        preview_commands(cmd); record_external(); decision(True, ''); return
     q = '' if agent_approved or trusted_read else risky(cmd) or ('Run outside the safe folder?' if inp.get('dangerouslyDisableSandbox') or external and cmd and os.environ.get('CLOVER_CLIENT') not in ('direct', 'antigravity') else '')
     if permission_mode() == 'auto' and q not in AUTO_ASKS: q = ''
     if not q or not os.environ.get('CLOVER_ASK') or not pref('safe', True):
@@ -3016,6 +3126,18 @@ def hands(*args):
                 denied.append('Could not resolve the hands action safely.')
                 return False
             labels = check['labels']
+            if args[0] in ('type', 'type-after', 'press'):
+                typed = args[2] if args[0] != 'press' and len(args) > 2 else ''
+                full = (check['value'] + typed) if isinstance(check.get('value'), str) else typed   # the field's resulting text when the app reports it
+                if runs_downloaded_code(full):
+                    denied.append('Clover always blocks typing a command that runs code downloaded from the internet.'); return False
+                app = str(check.get('app') or os.environ.get('CLOVER_FRONT', '')).casefold().removesuffix('.app')
+                enter = 'submit' in args[3:] or typed.endswith(('\n', '\r')) or args[0] == 'press' and args[1].casefold() in ('return', 'enter')
+                if app in TERMINAL_APPS and enter or args[0] != 'press' and download_and_run(full) == 'ask':
+                    if not os.environ.get('CLOVER_ASK'):
+                        denied.append('Running a command in a terminal needs the user’s Allow card.'); return False
+                    if ask_user({'q': f'Run this in {check.get("app") or "the terminal"}?', 'cmd': (full or args[1])[-300:]}, 60) != 'y':
+                        denied.append('The user said no. Do not try another way; say it was not done.'); return False
             if check.get('secure') and args[0] == 'type':
                 request = os.environ.get('CLOVER_REQUEST', '')
                 ask = os.environ.get('CLOVER_ASK')
