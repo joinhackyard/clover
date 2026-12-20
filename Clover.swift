@@ -188,7 +188,7 @@ enum Prefs {
     static let path = (ProcessInfo.processInfo.environment["CLOVER_DIR"] ?? NSString(string: "~/.config/clover").expandingTildeInPath) + "/settings.json"
     static let defaults: [String: Any] = ["hotkeyCode": 49, "hotkeyMods": controlKey | optionKey, "hotkeyLabel": "⌃⌥Space", "login": true, "paused": false, "corner": "top-left", "linger": "normal",
         "soundStart": "Pop", "soundRelease": "Bottle", "soundDone": "Glass", "soundStop": "Tink", "volume": 0.16, "client": "claude", "model": "haiku", "instant": true,
-        "wakeWord": true, "wakeWordName": "Clover", "soundPack": "clover", "handsFreeSpeak": true, "voiceCommands": true, "handsFreeChime": true, "gestures": true, "buddy": true, "provider": "anthropic", "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "agentUserTools": true, "fixSetup": false,
+        "wakeWord": true, "wakeWordName": "Clover", "soundPack": "clover", "handsFreeSpeak": true, "voiceCommands": true, "handsFreeChime": true, "gestures": true, "buddy": true, "approvalCountdown": "off", "provider": "anthropic", "microphone": "automatic", "quietAudio": false, "quietLevel": 0.18, "agentModel": "sonnet", "agentUserTools": true, "fixSetup": false,
         "meetingStyle": "Direct", "meetingCustom": "", "meetingStyles": [
             ["name": "Direct", "text": "Lead with the answer in plain words. No hedging or filler."],
             ["name": "Persuasive", "text": "Speak to feelings first: why it matters to them and what it means for them, a vivid picture or short story, then the fact that backs it."],
@@ -3386,6 +3386,8 @@ final class App: NSObject, WKScriptMessageHandler {
         cue("soundStop"); buddy.flash(.waiting); buddy.say("Paused. You took over.")
         show(); js("stopped", "Paused: you took over. Ask again when you want Clover to carry on."); hide(after: 4)
     }
+    // Settings → Allow card countdown: whole seconds from 1 to 10, or 0 for none (the default).
+    static func approvalCountdown(_ choice: String) -> Int { Int(choice).map { min(10, max(1, $0)) } ?? 0 }
     var escTaps = EscTaps()
     func escPressed(escape single: Bool = true) {
         if escTaps.press(at: ProcessInfo.processInfo.systemUptime) { return stopEverything() }
@@ -4359,7 +4361,7 @@ final class App: NSObject, WKScriptMessageHandler {
                         guard (3...6).contains(p.count) else { continue }
                         self.retryOffer = p.count >= 5 && p[4] == "retry"
                         self.askNeed = p.count == 6 && !self.retryOffer ? (try? JSONSerialization.jsonObject(with:Data(p[5].utf8))) as? [String:Any] ?? [:] : [:]
-                        self.askFile = p[2]; self.show(); self.js("ask", [p[0], p[1], self.retryOffer ? "retry" : "", self.retryOffer && p.count == 6 ? p[5] : ""]); continue
+                        self.askFile = p[2]; self.show(); self.js("ask", [p[0], p[1], self.retryOffer ? "retry" : "", self.retryOffer && p.count == 6 ? p[5] : "", App.approvalCountdown(Prefs.str("approvalCountdown"))]); continue
                     }
                     if line.hasPrefix("⚙ ") {   // "⚙ <key> <true|false>": the AI flips one of Clover's switches; never pause, and Safe mode only on
                         let p = line.split(separator: " ").map(String.init)
