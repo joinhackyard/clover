@@ -53,6 +53,11 @@ class FlightWiringTests(unittest.TestCase):
         self.assertIn('BuddyFlight.duration(', announce)   # never waits longer than the flight
         self.assertIn('"clover.hands"', announce)
         self.assertIn('mask(', announce)   # step labels never carry a card or code number
+        post = announce.split('var info: [String: Any] =', 1)[1].split('\n', 1)[0]
+        self.assertNotIn('label', post)   # distributed notifications are visible to every process: no words on them
+        self.assertIn('writeStep(', announce)
+        write = hands.split('    static func writeStep(', 1)[1].split('\n    }\n', 1)[0]
+        self.assertIn('0o600', write)
         cli = hands.split('    static func cli(', 1)[1]
         for verb in ('"Clicking"', '"Typing in"', '"Dragging"', '"Scrolling"', '"Pressing"'):
             self.assertIn(verb, cli)

@@ -8313,6 +8313,12 @@ enum Hands {
         } catch let failure as Failure { print(failure.message); return 1 }
         catch { print("Hands could not finish: \(error.localizedDescription)"); return 1 }
     }
+    static var stepFile: String { (Prefs.path as NSString).deletingLastPathComponent + "/hands-step" }
+    static func writeStep(_ words: String) {
+        let path = stepFile
+        guard FileManager.default.createFile(atPath: path + ".new", contents: Data(words.utf8), attributes: [.posixPermissions: 0o600]) else { return }
+        _ = rename(path + ".new", path)
+    }
     // A main ask's step, said out loud on screen: the running app's buddy flies to the spot (Quartz points) and shows the step.
     // The flight is the only wait, and only when there is a buddy to watch; agents and fixtures act at once.
     static func announce(_ verb: String, _ label: String, at spot: CGPoint? = nil) {
@@ -8320,7 +8326,10 @@ enum Hands {
               let me = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: me).contains(where: { $0.processIdentifier != getpid() }) else { return }
         let name = mask(label.trimmingCharacters(in: .whitespacesAndNewlines)).split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let short = name.count > 32 ? String(name.prefix(31)) + "…" : name
-        var info: [String: Any] = ["phase": "start", "label": short.isEmpty ? verb : "\(verb) \(short)"]
+        // Any process can watch distributed notifications, so the step's words never ride on one: they go to a private file
+        // beside Clover's settings (owner-only), and the notice carries only where and how long.
+        writeStep(short.isEmpty ? verb : "\(verb) \(short)")
+        var info: [String: Any] = ["phase": "start"]
         var wait = 0.0
         if let spot, spot.x.isFinite, spot.y.isFinite {
             let from = CGEvent(source: nil)?.location ?? spot   // the buddy rides by the pointer
